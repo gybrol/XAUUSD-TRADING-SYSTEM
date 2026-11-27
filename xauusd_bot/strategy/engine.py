@@ -2,11 +2,11 @@
 
 Per cycle, in the EA's order:
   DetectSweeps -> ExpireSweeps -> AnalyzeAllTimeframes -> UpdateSetupCandidates
-  -> UpdateRiskPreviews (Phase 3: first lines only, see lifecycle.risk_preview_until_phase4)
+  -> UpdateRiskPreviews (risk/preview.py; fails closed without broker state)
   -> SelectBestQualityTimeframe (quality score, ranking, audit)
 
 (Scanning and the liquidity map are run by the caller just before, as in the EA.)
-The full risk engine and execution follow in Phase 4.
+ExecuteSelectedCandidate and the exposure audit run in the engine (execution/executor.py).
 
 Pure Python: no MetaTrader5 import, no order code. The same object runs live and,
 later, in historical replay.
@@ -20,7 +20,8 @@ from ..config.trading_parameters import M36Parameters
 from ..core.models import ALL_TIMEFRAMES, LiquidityLevel, TickSnapshot, Timeframe
 from .analysis import TFAnalysis, analyze_one_timeframe, htf_directional_priority, htf_priority_text
 from .diagnostics import next_step_text, quality_breakdown, setup_diagnostic
-from .lifecycle import ENTRY_TIMEFRAMES, RiskPreview, risk_preview_until_phase4, update_setup_candidates
+from ..risk.preview import RiskInputs, calculate_risk_preview
+from .lifecycle import ENTRY_TIMEFRAMES, RiskPreview, risk_preview_without_broker, update_setup_candidates
 from .logbook import LogBook, Sink
 from .market_view import MarketView
 from .quality import QualityAudit, QualityContext, Selection, select_best_quality_timeframe
@@ -43,9 +44,10 @@ class M36Strategy:
         self._sink = sink
         self.selection = Selection()
         self.market: MarketView | None = None
+        self._last_preview_line: dict[Timeframe, str] = {}
 
     def step(self, market: MarketView, levels: list[LiquidityLevel], tf_ready: dict[Timeframe, bool],
-             server_now: int) -> None:
+             server_now: int, risk_inputs: RiskInputs | None = None) -> None:
         p = self.params
         self.book.now = server_now
         self.sweeps.detect(market, levels, tf_ready, self.book)
@@ -54,10 +56,28 @@ class M36Strategy:
         for tf in ANALYSED_TIMEFRAMES:
             analyze_one_timeframe(self.analysis[tf], market.rates(tf, need), p, self.point, tf.value, self.book)
         update_setup_candidates(self.analysis, self.risk, self.sweeps.sweeps, market, p, self.point, self.book)
-        for tf in ENTRY_TIMEFRAMES:  # UpdateRiskPreviews (2035-2050)
-            risk_preview_until_phase4(self.analysis[tf], self.risk[tf])
         self.market = market
+        self.update_risk_previews(market, risk_inputs)
         self.selection = select_best_quality_timeframe(self.context(market), self.audit)
+
+    def update_risk_previews(self, market: MarketView, ri: RiskInputs | None) -> None:
+        """UpdateRiskPreviews (2035-2050)."""
+        ctx = self.context(market)
+        for tf in ENTRY_TIMEFRAMES:
+            rp = self.risk[tf]
+            if ri is None:
+                risk_preview_without_broker(self.analysis[tf], rp)
+                continue
+            calculate_risk_preview(tf, self.analysis, rp, ri, market, ctx.has_opposing_active_setup(tf))
+            if rp.valid:
+                line = (f"Risk preview {tf.value} {self.analysis[tf].candidate_id} | lots {rp.volume:.2f} | "
+                        f"RR {rp.reward_risk:.2f} | DRY RUN, NO ORDER")
+                # The EA prints this every second while valid; the event log keeps changes only.
+                if self._last_preview_line.get(tf) != line:
+                    self.book.log_event(line)
+                    self._last_preview_line[tf] = line
+            else:
+                self._last_preview_line.pop(tf, None)
 
     def _audit_to_sink(self, tf: Timeframe, line: str) -> None:
         self._sink("QUALITY", "QUALITY_SCORE", f"QUALITY | {line}", {"timeframe": tf.value})
@@ -81,6 +101,7 @@ class M36Strategy:
                 "active": a.candidate_active,
                 "phase": a.setup_phase,
                 "risk_reason": self.risk[tf].reason,
+                "risk": self.risk[tf].to_dict(),
             }
             if a.candidate_active:
                 fvg_age = None

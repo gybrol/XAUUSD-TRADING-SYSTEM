@@ -14,6 +14,13 @@ Environment variables (all optional):
   XLS_API_HOST          default 127.0.0.1 (keep local; use an SSH tunnel for remote viewing)
   XLS_API_PORT          default 8765
   XLS_PARAMETERS_FILE   strategy profile TOML, default the M36.1 parity profile
+  XLS_TRADING_MODE      SIGNAL_ONLY (default), MANUAL_APPROVAL or FULL_AUTO
+  XLS_APPROVAL_TIMEOUT_SECONDS  how long a dashboard approval stays valid, default 60
+  XLS_API_TOKEN         if set, approve/reject/pause/resume calls must send it in the X-API-Token header
+
+Sending any order needs all of: XLS_TRADING_MODE = MANUAL_APPROVAL or FULL_AUTO,
+enable_auto_trading = true in the strategy profile (InpEnableAutoTrading, default false),
+and a DEMO account. Live accounts are refused in this build.
 """
 
 from __future__ import annotations
@@ -36,6 +43,9 @@ class AppSettings(BaseModel):
     api_host: str = "127.0.0.1"
     api_port: int = 8765
     parameters_file: Path | None = None
+    trading_mode: str = "SIGNAL_ONLY"
+    approval_timeout_seconds: int = 60
+    api_token: str | None = None
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "AppSettings":
@@ -56,10 +66,14 @@ class AppSettings(BaseModel):
             api_host=get("XLS_API_HOST") or "127.0.0.1",
             api_port=int(get("XLS_API_PORT") or 8765),
             parameters_file=Path(p) if (p := get("XLS_PARAMETERS_FILE")) else None,
+            trading_mode=(get("XLS_TRADING_MODE") or "SIGNAL_ONLY").upper(),
+            approval_timeout_seconds=int(get("XLS_APPROVAL_TIMEOUT_SECONDS") or 60),
+            api_token=get("XLS_API_TOKEN"),
         )
 
     def redacted(self) -> dict:
         """Settings safe to log or display (password removed)."""
         d = self.model_dump(mode="json")
         d["mt5_password"] = "***" if self.mt5_password else None
+        d["api_token"] = "***" if self.api_token else None
         return d

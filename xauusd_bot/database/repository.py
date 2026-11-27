@@ -1,7 +1,12 @@
-"""SQLite persistence: latest engine snapshot and the searchable event log.
+"""SQLite persistence: latest engine snapshot, event log, orders and dashboard commands.
 
-One engine process writes; the API and dashboards only read. WAL mode lets
-readers work while the engine writes.
+One engine process owns MT5 and writes snapshots, events and orders. The API writes
+only to the ``commands`` table (approve, reject, pause, resume); the engine reads and
+answers those commands. WAL mode lets readers work while the engine writes.
+
+Idempotency: an order row is written with status SENDING *before* the order is sent.
+A unique index allows only one SENDING or ACCEPTED row per setup ID, so the same setup
+can never be sent twice, even after a crash or restart in the middle of a send.
 """
 
 from __future__ import annotations
@@ -13,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -36,7 +41,45 @@ CREATE TABLE IF NOT EXISTS events (
     detail TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_category ON events(category, id);
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_utc TEXT NOT NULL,
+    updated_utc TEXT NOT NULL,
+    server_time INTEGER,
+    setup_id TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    side TEXT NOT NULL,
+    volume REAL NOT NULL,
+    stop_loss REAL NOT NULL,
+    take_profit REAL NOT NULL,
+    mode TEXT NOT NULL,
+    status TEXT NOT NULL,
+    retcode INTEGER,
+    deal INTEGER,
+    order_ticket INTEGER,
+    price REAL,
+    message TEXT,
+    request TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_one_live_per_setup
+    ON orders(setup_id) WHERE status IN ('SENDING', 'ACCEPTED');
+CREATE TABLE IF NOT EXISTS commands (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_utc TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    setup_id TEXT,
+    payload TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    result TEXT,
+    handled_utc TEXT
+);
 """
+
+COMMAND_KINDS = ("APPROVE", "REJECT", "PAUSE", "RESUME")
+
+
+class DuplicateOrderError(Exception):
+    """A SENDING or ACCEPTED order already exists for this setup ID."""
 
 
 def utc_now_iso() -> str:
@@ -119,3 +162,93 @@ class Repository:
             d["detail"] = json.loads(d["detail"]) if d["detail"] else None
             out.append(d)
         return out
+
+    # Control flags ------------------------------------------------------
+    def get_flag(self, key: str, default: str = "") -> str:
+        with self._lock:
+            row = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_flag(self, key: str, value: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (key, value))
+            self._db.commit()
+
+    # Orders ------------------------------------------------------------
+    def begin_order(self, setup_id: str, timeframe: str, side: str, volume: float, stop_loss: float,
+                    take_profit: float, mode: str, request: dict, server_time: int | None = None) -> int:
+        now = utc_now_iso()
+        with self._lock:
+            try:
+                cur = self._db.execute(
+                    "INSERT INTO orders(created_utc, updated_utc, server_time, setup_id, timeframe, side, volume, "
+                    "stop_loss, take_profit, mode, status, request) VALUES (?,?,?,?,?,?,?,?,?,?,'SENDING',?)",
+                    (now, now, server_time, setup_id, timeframe, side, volume, stop_loss, take_profit, mode,
+                     json.dumps(request, separators=(",", ":"))),
+                )
+            except sqlite3.IntegrityError as exc:
+                self._db.rollback()
+                raise DuplicateOrderError(setup_id) from exc
+            self._db.commit()
+            return int(cur.lastrowid)
+
+    def finish_order(self, order_id: int, status: str, retcode: int | None, deal: int | None,
+                     order_ticket: int | None, price: float | None, message: str) -> None:
+        with self._lock:
+            self._db.execute(
+                "UPDATE orders SET updated_utc=?, status=?, retcode=?, deal=?, order_ticket=?, price=?, message=? "
+                "WHERE id=?",
+                (utc_now_iso(), status, retcode, deal, order_ticket, price, message, order_id),
+            )
+            self._db.commit()
+
+    def live_order_for_setup(self, setup_id: str) -> dict | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM orders WHERE setup_id=? AND status IN ('SENDING','ACCEPTED') ORDER BY id DESC",
+                (setup_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def recent_orders(self, limit: int = 20) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM orders ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["request"] = json.loads(d["request"]) if d["request"] else None
+            out.append(d)
+        return out
+
+    # Commands from the dashboards --------------------------------------
+    def add_command(self, kind: str, setup_id: str | None = None, payload: dict | None = None) -> int:
+        if kind not in COMMAND_KINDS:
+            raise ValueError(f"unknown command {kind!r}")
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO commands(created_utc, kind, setup_id, payload) VALUES (?,?,?,?)",
+                (utc_now_iso(), kind, setup_id, json.dumps(payload or {}, separators=(",", ":"))),
+            )
+            self._db.commit()
+            return int(cur.lastrowid)
+
+    def pending_commands(self) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM commands WHERE status='PENDING' ORDER BY id").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["payload"] = json.loads(d["payload"]) if d["payload"] else {}
+            out.append(d)
+        return out
+
+    def complete_command(self, command_id: int, status: str, result: str) -> None:
+        with self._lock:
+            self._db.execute("UPDATE commands SET status=?, result=?, handled_utc=? WHERE id=?",
+                             (status, result, utc_now_iso(), command_id))
+            self._db.commit()
+
+    def command(self, command_id: int) -> dict | None:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM commands WHERE id=?", (command_id,)).fetchone()
+        return dict(row) if row else None

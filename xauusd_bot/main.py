@@ -1,6 +1,6 @@
 """Command-line entry point.
 
-  xauusd-bot engine [--synthetic] [--no-api]   run the engine (and the local API)
+  xauusd-bot engine [--synthetic [--paper]] [--no-api]   run the engine (and the local API)
   xauusd-bot api                               serve the API from the database only
   xauusd-bot web                               open the Streamlit dashboard
   xauusd-bot desktop                           open the PySide6 dashboard
@@ -43,12 +43,12 @@ def setup_logging(log_dir: Path = Path("logs")) -> None:
     root.handlers[:] = [console, rotating]
 
 
-def _provider(settings: AppSettings, params, synthetic: bool):
+def _provider(settings: AppSettings, params, synthetic: bool, paper: bool = False):
     symbol = params.symbol or settings.symbol
     if synthetic:
         from .market.synthetic import SyntheticProvider
 
-        return SyntheticProvider(symbol=symbol)
+        return SyntheticProvider(symbol=symbol, paper_trading=paper)
     from .mt5_connector.provider import MT5Provider
 
     return MT5Provider(settings, symbol)
@@ -59,7 +59,7 @@ def _start_api(settings: AppSettings, repo) -> threading.Thread:
 
     from .api.server import create_app
 
-    config = uvicorn.Config(create_app(repo), host=settings.api_host, port=settings.api_port, log_level="warning")
+    config = uvicorn.Config(create_app(repo, settings.api_token), host=settings.api_host, port=settings.api_port, log_level="warning")
     server = uvicorn.Server(config)
     t = threading.Thread(target=server.run, name="api", daemon=True)
     t.start()
@@ -70,15 +70,21 @@ def _start_api(settings: AppSettings, repo) -> threading.Thread:
 def cmd_engine(args: argparse.Namespace) -> int:
     from .database.repository import Repository
     from .engine.runner import Engine
+    from .execution.modes import TradingMode
 
     settings = AppSettings.from_env()
     params = load_parameters(settings.parameters_file)
+    mode = TradingMode.parse(settings.trading_mode)
+    if args.paper and not args.synthetic:
+        log.error("--paper only works with --synthetic")
+        return 2
     repo = Repository(settings.db_path)
     log.info("Settings: %s", settings.redacted())
     if not args.no_api:
         _start_api(settings, repo)
-    engine = Engine(params, _provider(settings, params, args.synthetic), repo,
-                    str(settings.parameters_file or PARITY_PROFILE), data_dir=settings.db_path.parent)
+    engine = Engine(params, _provider(settings, params, args.synthetic, args.paper), repo,
+                    str(settings.parameters_file or PARITY_PROFILE), data_dir=settings.db_path.parent,
+                    mode=mode, approval_timeout_seconds=settings.approval_timeout_seconds)
     stop = threading.Event()
     try:
         engine.run_forever(stop)
@@ -94,7 +100,7 @@ def cmd_api(_: argparse.Namespace) -> int:
     from .database.repository import Repository
 
     settings = AppSettings.from_env()
-    uvicorn.run(create_app(Repository(settings.db_path)), host=settings.api_host, port=settings.api_port)
+    uvicorn.run(create_app(Repository(settings.db_path), settings.api_token), host=settings.api_host, port=settings.api_port)
     return 0
 
 
@@ -206,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("engine", help="run the engine and local API")
     p.add_argument("--synthetic", action="store_true", help="use generated data instead of MT5")
+    p.add_argument("--paper", action="store_true",
+                   help="with --synthetic: report a demo account with trading permitted and fill orders in memory")
     p.add_argument("--no-api", action="store_true", help="do not start the API in this process")
     p.set_defaults(func=cmd_engine)
     sub.add_parser("api", help="serve the API from the database").set_defaults(func=cmd_api)

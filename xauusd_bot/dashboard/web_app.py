@@ -1,4 +1,4 @@
-"""Streamlit web dashboard (read-only monitor).
+"""Streamlit web dashboard.
 
 Run with:  xauusd-bot web      (or: streamlit run xauusd_bot/dashboard/web_app.py)
 It reads the engine's local API; it never talks to MT5 itself.
@@ -11,13 +11,20 @@ import streamlit as st
 
 from xauusd_bot.dashboard.client import (
     ANALYSIS_COLUMNS,
-    NOT_READY_NOTE,
+    ORDER_COLUMNS,
     QUALITY_COLUMNS,
+    RISK_COLUMNS,
     SETUP_COLUMNS,
     STALE_AFTER_SECONDS,
     SWEEP_COLUMNS,
     analysis_rows,
+    approve_payload,
+    exposure_rows,
+    order_rows,
+    proposal,
+    proposal_text,
     quality_rows,
+    risk_rows,
     selection_text,
     setup_rows,
     sweep_rows,
@@ -32,6 +39,50 @@ st.set_page_config(page_title="XAUUSD bot", layout="wide")
 client = ApiClient()
 
 
+def _send(kind: str, setup_id: str | None = None, **payload) -> None:
+    ok, message = client.command(kind, setup_id, **payload)
+    (st.success if ok else st.error)(message)
+
+
+def render_trading(snap: dict, digits: int) -> None:
+    trading = snap.get("trading") or {}
+    st.subheader("Trading")
+    c1, c2, c3 = st.columns([2, 1, 1])
+    c1.write(f"**Mode:** {trading.get('mode')} | **InpEnableAutoTrading:** "
+             f"{'ON' if trading.get('enable_auto_trading') else 'OFF'} | **Paused:** "
+             f"{'YES' if trading.get('paused') else 'no'}")
+    if c2.button("Pause new orders", disabled=bool(trading.get("paused"))):
+        _send("PAUSE")
+    if c3.button("Resume", disabled=not trading.get("paused")):
+        _send("RESUME")
+
+    pr = proposal(snap)
+    if pr and not pr.get("rejected"):
+        st.warning(f"**Waiting for approval:** {pr['setup_id']}  \n{proposal_text(pr, digits)}")
+        if pr.get("approved"):
+            st.write("Approved; the engine sends it when every check passes "
+                     f"(approval valid {trading.get('approval_timeout_seconds')} s).")
+        else:
+            a1, a2 = st.columns(2)
+            if a1.button("Approve this trade", type="primary", disabled=not trading.get("can_send")):
+                _send("APPROVE", pr["setup_id"], **approve_payload(pr))
+            if a2.button("Reject"):
+                _send("REJECT", pr["setup_id"])
+
+    st.dataframe(pd.DataFrame(risk_rows(snap), columns=RISK_COLUMNS), hide_index=True, width="stretch")
+    e1, e2 = st.columns(2)
+    with e1:
+        st.write("**Exposure on this symbol and daily guard**")
+        st.table(pd.DataFrame(exposure_rows(snap), columns=["Item", "Value"]).astype(str).set_index("Item"))
+    with e2:
+        st.write("**Orders sent by this bot**")
+        orows = order_rows(snap)
+        if orows:
+            st.dataframe(pd.DataFrame(orows, columns=ORDER_COLUMNS), hide_index=True, width="stretch")
+        else:
+            st.write("No orders yet.")
+
+
 def render() -> None:
     snap, err = client.snapshot()
     if snap is None:
@@ -43,8 +94,12 @@ def render() -> None:
         st.warning("SYNTHETIC DATA: generated prices for testing the dashboard. Not a real market.")
     if age is not None and age > STALE_AFTER_SECONDS:
         st.error(f"Snapshot is {age:.0f}s old. The engine may have stopped.")
-    st.info("Monitoring only: this build contains no order code and cannot trade. "
-            "Strategy runs in M36.1 parity mode, known defects included.")
+    trading = snap.get("trading") or {}
+    if trading.get("can_send"):
+        st.error(f"ORDERS CAN BE SENT: mode {trading.get('mode')} on a DEMO account. Use Pause to stop new orders.")
+    else:
+        st.info("No orders can be sent right now: " + "; ".join(trading.get("blockers") or ["unknown"]) +
+                ". Strategy runs in M36.1 parity mode, known defects included.")
 
     digits = (snap.get("symbol_spec") or {}).get("digits", 2)
     acct = snap.get("account") or {}
@@ -81,6 +136,8 @@ def render() -> None:
             ("Trading allowed (account / EA)", f"{acct.get('trade_allowed')} / {acct.get('trade_expert')}"),
         ]
         st.table(pd.DataFrame(rows, columns=["Item", "Value"]).astype(str).set_index("Item"))
+
+    render_trading(snap, digits)
 
     st.subheader("Timeframe scanner (all nine, independent of any chart)")
     tf_rows = []
@@ -126,7 +183,6 @@ def render() -> None:
 
     st.subheader("Quality score and timeframe selection")
     st.write(f"**{selection_text(snap)}**")
-    st.info(NOT_READY_NOTE)
     qr = quality_rows(snap)
     if qr:
         st.dataframe(pd.DataFrame(qr, columns=QUALITY_COLUMNS), hide_index=True, width="stretch")
@@ -166,7 +222,7 @@ def render() -> None:
     st.subheader("Event log")
     f1, f2 = st.columns([1, 2])
     category = f1.selectbox("Category", ["", "SYSTEM", "CONFIG", "CONNECTION", "DATA", "LIQUIDITY", "SWEEP", "SETUP", "LIFECYCLE",
-                                         "QUALITY", "OBSERVATION"])
+                                         "QUALITY", "EXECUTION", "OBSERVATION"])
     search = f2.text_input("Search")
     ev = client.events(limit=200, category=category or None, search=search or None)
     if ev:

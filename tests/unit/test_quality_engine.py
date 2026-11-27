@@ -5,7 +5,7 @@ from _scenario import Scenario, run_bearish_m5_setup
 from xauusd_bot.config.trading_parameters import M36Parameters
 from xauusd_bot.core.models import ALL_TIMEFRAMES, TickSnapshot, Timeframe
 from xauusd_bot.strategy.analysis import TFAnalysis
-from xauusd_bot.strategy.lifecycle import PHASE_REJECTION_CONFIRMED, RISK_ENGINE_PENDING, RiskPreview
+from xauusd_bot.strategy.lifecycle import PHASE_REJECTION_CONFIRMED, BROKER_STATE_UNAVAILABLE, RiskPreview
 from xauusd_bot.strategy.quality import (
     QualityAudit,
     QualityContext,
@@ -71,7 +71,7 @@ def test_score_above_threshold_is_not_ready_without_risk_engine():
     assert sel.scores[M5].final >= sc.params.minimum_quality_score
     assert sel.best == M5 and sel.ready is None
     assert sel.reason == "BEST DEVELOPING: M5 | QUALITY 86/100 | WAITING FOR FULL CONFIRMATION"
-    assert sc.strategy.risk[M5].reason == RISK_ENGINE_PENDING
+    assert sc.strategy.risk[M5].reason == BROKER_STATE_UNAVAILABLE
 
 
 def test_ready_when_risk_preview_valid():
@@ -225,7 +225,7 @@ def test_snapshot_carries_scores_and_explanations():
     assert row["quality_text"] == (
         "SCORE /100: HTF 5/10 | LIQ 15/15 | SWEEP 11/15 | DISP 15/15 | STRUCT 15/15 | FVG 10/10 | "
         "RETEST 10/10 | REJECT 5/5 | RR 0/5 | MIN 70/100\nNEXT: RISK / STOP / TARGET VALIDATION")
-    assert row["diagnostic"] == f"DETAIL: rejection confirmed; risk engine result: {RISK_ENGINE_PENDING}"
+    assert row["diagnostic"] == f"DETAIL: rejection confirmed; risk engine result: {BROKER_STATE_UNAVAILABLE}"
 
 
 def test_diagnostic_while_waiting_for_displacement():

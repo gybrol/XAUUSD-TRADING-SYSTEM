@@ -1,7 +1,9 @@
-"""PySide6 Windows desktop dashboard (read-only monitor).
+"""PySide6 Windows desktop dashboard.
 
 Run with:  xauusd-bot desktop
 Reads the same local API as the web dashboard, so both always show the same snapshot.
+Its only actions (pause, resume, approve, reject) are queued through the API; the engine
+checks each one before acting.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
+    QPushButton,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -28,13 +31,20 @@ from PySide6.QtWidgets import (
 
 from xauusd_bot.dashboard.client import (
     ANALYSIS_COLUMNS,
-    NOT_READY_NOTE,
+    ORDER_COLUMNS,
     QUALITY_COLUMNS,
+    RISK_COLUMNS,
     SETUP_COLUMNS,
     STALE_AFTER_SECONDS,
     SWEEP_COLUMNS,
     analysis_rows,
+    approve_payload,
+    exposure_rows,
+    order_rows,
+    proposal,
+    proposal_text,
     quality_rows,
+    risk_rows,
     selection_text,
     setup_rows,
     sweep_rows,
@@ -70,14 +80,14 @@ class MainWindow(QMainWindow):
     def __init__(self, client: ApiClient):
         super().__init__()
         self.client = client
-        self.setWindowTitle("XAUUSD bot - monitor (M36.1 parity)")
+        self.setWindowTitle("XAUUSD bot (M36.1 parity)")
         self.resize(1200, 800)
 
         root = QWidget()
         layout = QVBoxLayout(root)
 
-        self.banner = QLabel("Monitoring only: this build contains no order code and cannot trade. "
-                             "Strategy runs in M36.1 parity mode, known defects included.")
+        self.banner = QLabel("Strategy runs in M36.1 parity mode, known defects included. "
+                             "Orders only on DEMO accounts; see the Trading tab.")
         self.banner.setStyleSheet("background:#1d2bd8;color:white;padding:6px;font-weight:600")
         layout.addWidget(self.banner)
         self.alert = QLabel("")
@@ -112,6 +122,46 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.account_table, 1, 1)
         tabs.addTab(overview, "Overview")
 
+        trading = QWidget()
+        tl = QVBoxLayout(trading)
+        self.trading_label = QLabel("")
+        self.trading_label.setWordWrap(True)
+        tl.addWidget(self.trading_label)
+        buttons = QHBoxLayout()
+        self.pause_btn = QPushButton("Pause new orders")
+        self.resume_btn = QPushButton("Resume")
+        self.pause_btn.clicked.connect(lambda: self._command("PAUSE"))
+        self.resume_btn.clicked.connect(lambda: self._command("RESUME"))
+        buttons.addWidget(self.pause_btn)
+        buttons.addWidget(self.resume_btn)
+        buttons.addStretch(1)
+        tl.addLayout(buttons)
+        self.proposal_label = QLabel("")
+        self.proposal_label.setWordWrap(True)
+        tl.addWidget(self.proposal_label)
+        approval = QHBoxLayout()
+        self.approve_btn = QPushButton("Approve this trade")
+        self.reject_btn = QPushButton("Reject")
+        self.approve_btn.clicked.connect(self._approve)
+        self.reject_btn.clicked.connect(self._reject)
+        approval.addWidget(self.approve_btn)
+        approval.addWidget(self.reject_btn)
+        approval.addStretch(1)
+        tl.addLayout(approval)
+        self.command_label = QLabel("")
+        tl.addWidget(self.command_label)
+        tl.addWidget(QLabel("Risk engine (CalculateRiskPreview)"))
+        self.risk_table = _table(RISK_COLUMNS)
+        tl.addWidget(self.risk_table)
+        tl.addWidget(QLabel("Exposure on this symbol and daily guard"))
+        self.exposure_table = _table(["Item", "Value"])
+        tl.addWidget(self.exposure_table)
+        tl.addWidget(QLabel("Orders sent by this bot"))
+        self.order_table = _table(ORDER_COLUMNS)
+        tl.addWidget(self.order_table)
+        tabs.addTab(trading, "Trading")
+        self._proposal = None
+
         setups = QWidget()
         sl = QVBoxLayout(setups)
         self.htf_label = QLabel("")
@@ -127,9 +177,6 @@ class MainWindow(QMainWindow):
         ql = QVBoxLayout(quality)
         self.selection_label = QLabel("")
         ql.addWidget(self.selection_label)
-        note = QLabel(NOT_READY_NOTE)
-        note.setWordWrap(True)
-        ql.addWidget(note)
         self.quality_table = _table(QUALITY_COLUMNS)
         ql.addWidget(self.quality_table)
         ql.addWidget(QLabel("Quality audit (last 6 score changes)"))
@@ -171,6 +218,41 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self.refresh)
         self.timer.start(REFRESH_MS)
         self.refresh()
+
+    def _command(self, kind: str, setup_id: str | None = None, **payload) -> None:
+        ok, message = self.client.command(kind, setup_id, **payload)
+        self.command_label.setText(message)
+
+    def _approve(self) -> None:
+        if self._proposal:
+            self._command("APPROVE", self._proposal["setup_id"], **approve_payload(self._proposal))
+
+    def _reject(self) -> None:
+        if self._proposal:
+            self._command("REJECT", self._proposal["setup_id"])
+
+    def _refresh_trading(self, snap: dict, digits: int) -> None:
+        t = snap.get("trading") or {}
+        state = ("ORDERS CAN BE SENT (demo account)" if t.get("can_send")
+                 else "No orders can be sent: " + "; ".join(t.get("blockers") or ["unknown"]))
+        self.trading_label.setText(f"Mode {t.get('mode')} | InpEnableAutoTrading "
+                                   f"{'ON' if t.get('enable_auto_trading') else 'OFF'} | Paused "
+                                   f"{'YES' if t.get('paused') else 'no'}\n{state}")
+        self.pause_btn.setEnabled(not t.get("paused"))
+        self.resume_btn.setEnabled(bool(t.get("paused")))
+        pr = proposal(snap)
+        self._proposal = pr if pr and not pr.get("rejected") else None
+        if self._proposal:
+            status = " (approved, waiting for checks)" if pr.get("approved") else ""
+            self.proposal_label.setText(f"Waiting for approval{status}: {pr['setup_id']}\n{proposal_text(pr, digits)}")
+        else:
+            self.proposal_label.setText("No trade waiting for approval.")
+        can_decide = bool(self._proposal) and not self._proposal.get("approved")
+        self.approve_btn.setEnabled(can_decide and bool(t.get("can_send")))
+        self.reject_btn.setEnabled(can_decide)
+        _fill(self.risk_table, risk_rows(snap))
+        _fill(self.exposure_table, [list(r) for r in exposure_rows(snap)])
+        _fill(self.order_table, order_rows(snap))
 
     def refresh(self) -> None:
         snap, err = self.client.snapshot()
@@ -216,6 +298,7 @@ class MainWindow(QMainWindow):
                                f"(D1/W1 never contribute in M36.1)  |  {conflict}")
         _fill(self.setup_table, setup_rows(snap))
         _fill(self.analysis_table, analysis_rows(snap))
+        self._refresh_trading(snap, digits)
         self.selection_label.setText(selection_text(snap))
         _fill(self.quality_table, quality_rows(snap))
         _fill(self.audit_table, [[line] for line in strat.get("quality_audit") or []])
