@@ -28,10 +28,14 @@ from PySide6.QtWidgets import (
 
 from xauusd_bot.dashboard.client import (
     ANALYSIS_COLUMNS,
+    NOT_READY_NOTE,
+    QUALITY_COLUMNS,
     SETUP_COLUMNS,
     STALE_AFTER_SECONDS,
     SWEEP_COLUMNS,
     analysis_rows,
+    quality_rows,
+    selection_text,
     setup_rows,
     sweep_rows,
     ApiClient,
@@ -119,6 +123,20 @@ class MainWindow(QMainWindow):
         sl.addWidget(self.analysis_table)
         tabs.addTab(setups, "Setups")
 
+        quality = QWidget()
+        ql = QVBoxLayout(quality)
+        self.selection_label = QLabel("")
+        ql.addWidget(self.selection_label)
+        note = QLabel(NOT_READY_NOTE)
+        note.setWordWrap(True)
+        ql.addWidget(note)
+        self.quality_table = _table(QUALITY_COLUMNS)
+        ql.addWidget(self.quality_table)
+        ql.addWidget(QLabel("Quality audit (last 6 score changes)"))
+        self.audit_table = _table(["Score change"])
+        ql.addWidget(self.audit_table)
+        tabs.addTab(quality, "Quality")
+
         self.sweep_table = _table(SWEEP_COLUMNS)
         tabs.addTab(self.sweep_table, "Sweeps")
 
@@ -198,6 +216,9 @@ class MainWindow(QMainWindow):
                                f"(D1/W1 never contribute in M36.1)  |  {conflict}")
         _fill(self.setup_table, setup_rows(snap))
         _fill(self.analysis_table, analysis_rows(snap))
+        self.selection_label.setText(selection_text(snap))
+        _fill(self.quality_table, quality_rows(snap))
+        _fill(self.audit_table, [[line] for line in strat.get("quality_audit") or []])
         _fill(self.sweep_table, sweep_rows(snap))
         _fill(self.tf_table, [
             [t["timeframe"], "OK" if t["ready"] else "--", t["bars_available"], t["status"],

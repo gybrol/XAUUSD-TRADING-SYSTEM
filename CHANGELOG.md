@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0 - Phase 3: entry and quality engine (parity mode, no trading)
+
+Added
+* `strategy/quality.py`: the nine scoring categories, CalculateSetupQuality with the M1-parent and
+  opposing-setup rules, TimeframePreferenceScore, SelectBestQualityTimeframe and RecordQualityAudit.
+  Each score is kept with its breakdown and the reason when it was forced to 0.
+* `strategy/diagnostics.py`: QualityBreakdown (EA layout plus NEXT step) and SetupDiagnostic (DETAIL line).
+* `strategy/lifecycle.py`: the first lines of CalculateRiskPreview, run every cycle as UpdateRiskPreviews does.
+  The rest of the function (stop, target, volume, daily guard) is Phase 4.
+* Snapshot: per-candidate score breakdown, explanation and diagnostic, selector result and quality audit.
+  New score changes are also written to the event log under `QUALITY` (the EA only shows them on the chart).
+* Dashboards: score column and detail in the setup table, a quality breakdown table, selector line, audit list,
+  and a note that READY is impossible before the Phase 4 risk engine.
+* 19 new unit tests.
+
+Changed
+* A setup's risk reason now shows `SETUP NOT READY` after it expires, not `SETUP EXPIRED`. This matches the EA:
+  UpdateRiskPreviews runs later in the same cycle and resets the reason (lines 1708-1709). The Phase 2 test was
+  updated to match.
+
+
 ## 0.2.0 - Phase 2: strategy migration (parity mode, no trading)
 
 Added

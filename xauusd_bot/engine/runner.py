@@ -141,7 +141,7 @@ class Engine:
 
         snapshot.update(self._market_part(tick, spec, server_now))
         if self.strategy is not None:
-            snapshot["strategy"] = self.strategy.snapshot(market)
+            snapshot["strategy"] = self.strategy.snapshot(market, tick)
         self._publish(snapshot)
         return snapshot
 
