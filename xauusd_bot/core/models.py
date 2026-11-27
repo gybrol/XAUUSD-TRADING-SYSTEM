@@ -125,7 +125,9 @@ class TickSnapshot:
 
     def spread_points(self, point: float) -> int:
         # M36.1 line 1759: (int)MathRound((ask-bid)/point)
-        return int(round((self.ask - self.bid) / point)) if point > 0 else 0
+        from .mqlmath import mql_round
+
+        return mql_round((self.ask - self.bid) / point) if point > 0 else 0
 
     def to_dict(self) -> dict:
         return {k: getattr(self, k) for k in self.__slots__}
@@ -196,3 +198,79 @@ class TimeframeStatus:
             "forming_bar": self.forming_bar,
             "validation_issues": list(self.validation_issues),
         }
+
+
+# --- Trading state (Phase 4) -------------------------------------------------
+# MT5 enum values, identical in MQL5 and the MetaTrader5 Python package.
+ORDER_TYPE_NAMES = {
+    0: "ORDER_TYPE_BUY", 1: "ORDER_TYPE_SELL", 2: "ORDER_TYPE_BUY_LIMIT", 3: "ORDER_TYPE_SELL_LIMIT",
+    4: "ORDER_TYPE_BUY_STOP", 5: "ORDER_TYPE_SELL_STOP", 6: "ORDER_TYPE_BUY_STOP_LIMIT",
+    7: "ORDER_TYPE_SELL_STOP_LIMIT", 8: "ORDER_TYPE_CLOSE_BY",
+}
+BUY_ORDER_TYPES = (0, 2, 4, 6)
+SELL_ORDER_TYPES = (1, 3, 5, 7)
+DEAL_TYPE_BUY, DEAL_TYPE_SELL = 0, 1
+DEAL_ENTRY_IN, DEAL_ENTRY_OUT, DEAL_ENTRY_INOUT, DEAL_ENTRY_OUT_BY = 0, 1, 2, 3
+
+
+@dataclass(frozen=True, slots=True)
+class PositionInfo:
+    ticket: int
+    symbol: str
+    magic: int
+    is_buy: bool
+    volume: float
+    price_open: float
+    sl: float = 0.0
+    tp: float = 0.0
+    profit: float = 0.0
+    swap: float = 0.0
+    comment: str = ""
+    time: int = 0
+
+    def to_dict(self) -> dict:
+        return {k: getattr(self, k) for k in self.__slots__}
+
+
+@dataclass(frozen=True, slots=True)
+class OrderInfo:
+    """A pending order (MT5 ``orders_get``)."""
+
+    ticket: int
+    symbol: str
+    magic: int
+    type: int
+    volume: float = 0.0
+    price_open: float = 0.0
+    sl: float = 0.0
+    tp: float = 0.0
+    comment: str = ""
+    time_setup: int = 0
+
+    @property
+    def type_text(self) -> str:
+        return ORDER_TYPE_NAMES.get(self.type, f"ORDER_TYPE_{self.type}")
+
+    def to_dict(self) -> dict:
+        return {k: getattr(self, k) for k in self.__slots__} | {"type_text": self.type_text}
+
+
+@dataclass(frozen=True, slots=True)
+class DealInfo:
+    ticket: int
+    symbol: str
+    magic: int
+    type: int
+    entry: int
+    profit: float = 0.0
+    swap: float = 0.0
+    commission: float = 0.0
+    fee: float = 0.0
+    volume: float = 0.0
+    price: float = 0.0
+    time: int = 0
+    order: int = 0
+    comment: str = ""
+
+    def to_dict(self) -> dict:
+        return {k: getattr(self, k) for k in self.__slots__}

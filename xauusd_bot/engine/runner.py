@@ -1,16 +1,18 @@
-"""Engine: the single process that talks to MT5.
+"""Engine: the single process that talks to MT5 and the only one that can send orders.
 
-Cycle (every ``timer_seconds``, as M36.1 OnTimer lines 368-385, up to UpdateSetupCandidates):
+Cycle (every ``timer_seconds``, as M36.1 OnTimer lines 368-385):
   1. Ensure the MT5 connection (reconnect with backoff).
   2. Scan all nine timeframes (ScanAllTimeframes).
   3. Rebuild the liquidity map when 5 s of server time have passed (line 372).
-  4. Run the M36.1 strategy core (Phase 2): sweeps, analysis, setup lifecycle.
-  5. Read tick, symbol spec, account and terminal state.
-  6. Publish one snapshot to SQLite for the API and both dashboards.
+  4. Read broker state: positions, pending orders, today's deals, account.
+  5. Strategy: sweeps, analysis, setup lifecycle, risk previews, quality selection.
+  6. ExecuteSelectedCandidate, in the configured trading mode (execution/executor.py).
+  7. GetExternalSymbolExposure + AuditExposureChanges.
+  8. Publish one snapshot to SQLite for the API and both dashboards.
 
 All timeframes are fetched once per cycle into a MarketView, so every step of a
-cycle sees the same bars. There is no risk engine or execution yet. This module,
-like the rest of the package, contains no order functions.
+cycle sees the same bars. Order sending itself lives only in
+``mt5_connector/order_execution.py`` (MT5) and ``execution/paper.py`` (synthetic).
 """
 
 from __future__ import annotations
@@ -24,9 +26,14 @@ from typing import Any
 from .. import PHASE, REFERENCE_EA, __version__
 from ..audit.event_logger import EventLogger
 from ..config.trading_parameters import M36Parameters, changed_from_defaults
-from ..core.clock import ServerOffset, format_server, measure_server_offset
+from ..core.clock import ServerOffset, format_server, measure_server_offset, server_day_start
 from ..core.models import LiquidityLevel, SymbolSpec, TickSnapshot, Timeframe
 from ..database.repository import Repository, utc_now_iso
+from ..execution.executor import Executor
+from ..execution.modes import TradingMode
+from ..risk.exposure import (ExposureAuditor, external_symbol_exposure, manual_exposure_breakdown,
+                             other_ea_exposure, our_open_exposure)
+from ..risk.preview import RiskInputs
 from ..market.provider import MarketDataProvider
 from ..market.scanner import TimeframeScanner
 from ..strategy.engine import M36Strategy
@@ -46,6 +53,8 @@ class Engine:
         repo: Repository,
         parameters_source: str = "m36_1_parity",
         data_dir: Path = Path("data"),
+        mode: TradingMode = TradingMode.SIGNAL_ONLY,
+        approval_timeout_seconds: int = 60,
     ):
         self.params = params
         self.provider = provider
@@ -64,6 +73,12 @@ class Engine:
         self.data_dir = data_dir
         self.strategy: M36Strategy | None = None
         self.market: MarketView | None = None
+        self.mode = mode
+        self.executor = Executor(params, mode, repo, provider, provider.symbol, approval_timeout_seconds,
+                                 sink=self._execution_sink)
+        self.exposure_auditor = ExposureAuditor()
+        self._account = None
+        self._terminal = None
 
     # ------------------------------------------------------------------
     def start(self) -> None:
@@ -71,7 +86,8 @@ class Engine:
         self.events.event(
             "SYSTEM", "ENGINE_START",
             f"XAUUSD bot {__version__} ({PHASE}) mirroring EA {REFERENCE_EA}; data source {self.provider.source_name}; "
-            f"symbol {self.provider.symbol}. NO ORDER CODE IN THIS BUILD.",
+            f"symbol {self.provider.symbol}. Trading mode {self.mode.value}; InpEnableAutoTrading="
+            f"{self.params.enable_auto_trading}; demo accounts only.",
         )
         if changed:
             self.events.event(
@@ -129,7 +145,10 @@ class Engine:
         if spec and (self.last_level_build == 0 or server_now - self.last_level_build >= LEVEL_REBUILD_SECONDS):
             self._rebuild_levels(market, server_now, spec)
 
-        # 4. strategy core: DetectSweeps, ExpireSweeps, AnalyzeAllTimeframes, UpdateSetupCandidates
+        # 4. broker state, read once for the risk previews (None = unreadable: previews fail closed)
+        risk_inputs = self._risk_inputs(tick, spec, server_now)
+
+        # 5-6. strategy core, risk previews, selection, then execution
         if spec:
             if self.strategy is None:
                 self.strategy = M36Strategy(
@@ -137,13 +156,55 @@ class Engine:
                     self.data_dir / f"XLS_M36_{self.provider.symbol}_lifecycle.csv",
                 )
             self.strategy.step(market, self.levels,
-                               {tf: st.ready for tf, st in self.scanner.status.items()}, server_now)
+                               {tf: st.ready for tf, st in self.scanner.status.items()}, server_now, risk_inputs)
+            self.executor.run(self.strategy, self._account, self._terminal, spec, server_now)
+        else:
+            self.executor.process_commands()
+
+        # 7. exposure audit, from a fresh read after any execution
+        snapshot["exposure"] = self._exposure_part(server_now)
+        snapshot["daily_guard"] = risk_inputs.daily_guard().to_dict() if risk_inputs else None
 
         snapshot.update(self._market_part(tick, spec, server_now))
+        snapshot["trading"] = self.executor.status(self._account, self._terminal)
         if self.strategy is not None:
             snapshot["strategy"] = self.strategy.snapshot(market, tick)
         self._publish(snapshot)
         return snapshot
+
+    def _risk_inputs(self, tick: TickSnapshot | None, spec: SymbolSpec | None, server_now: int) -> RiskInputs | None:
+        positions, orders = self.provider.positions(), self.provider.orders()
+        if positions is None or orders is None or self._account is None:
+            return None
+        # HistorySelect(day start, TimeCurrent()). The upper bound is widened by a day so a deal
+        # stamped after the last tick is never missed (it can only make the guard stricter).
+        day_start = server_day_start(server_now)
+        deals = self.provider.deals_between(day_start, server_now + 86400)
+        return RiskInputs(self.params, self.provider.symbol, tick, spec, self._account, positions, orders, deals,
+                          self.levels, self.provider.calc_profit, self.provider.calc_margin)
+
+    def _exposure_part(self, server_now: int) -> dict[str, Any] | None:
+        positions, orders = self.provider.positions(), self.provider.orders()
+        if positions is None or orders is None:
+            return {"available": False}
+        sym, magic = self.provider.symbol, self.params.magic_number
+        ext = external_symbol_exposure(positions, orders, sym, magic)
+        if self.strategy is not None:
+            self.strategy.book.now = server_now
+            self.exposure_auditor.audit(ext, self.strategy.book)
+        other, other_details = other_ea_exposure(positions, orders, sym, magic)
+        return {
+            "available": True,
+            "external": ext.to_dict(),
+            "manual": manual_exposure_breakdown(positions, orders, sym).to_dict(),
+            "other_ea": {"present": other, "details": other_details},
+            "ours": our_open_exposure(positions, orders, sym, magic),
+            "positions": [p.to_dict() for p in positions if p.symbol == sym],
+            "orders": [o.to_dict() for o in orders if o.symbol == sym],
+        }
+
+    def _execution_sink(self, category: str, event: str, message: str, detail: Any) -> None:
+        self.events.event(category, event, message, detail)
 
     def _strategy_sink(self, category: str, event: str, message: str, detail: Any) -> None:
         level = logging.INFO
@@ -179,6 +240,7 @@ class Engine:
         self.snapshot_id += 1
         terminal = self.provider.terminal() if connected else None
         account = self.provider.account() if connected else None
+        self._account, self._terminal = account, terminal
         return {
             "snapshot_id": self.snapshot_id,
             "created_utc": utc_now_iso(),
@@ -186,7 +248,7 @@ class Engine:
             "reference_ea": REFERENCE_EA,
             "phase": PHASE,
             "data_source": self.provider.source_name,
-            "trading": {"order_code_present": False, "mode": "MONITOR ONLY"},
+            "trading": self.executor.status(account, terminal),
             "parameters": {
                 "source": self.parameters_source,
                 "changed_from_m36_1": {k: {"m36_1": a, "current": b} for k, (a, b) in

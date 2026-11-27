@@ -14,6 +14,7 @@ DEFAULT_URL = os.environ.get("XLS_API_URL") or (
 )
 
 STALE_AFTER_SECONDS = 10
+API_TOKEN = os.environ.get("XLS_API_TOKEN", "").strip() or None
 
 
 class ApiClient:
@@ -29,6 +30,18 @@ class ApiClient:
         if r.status_code != 200:
             return None, f"API returned {r.status_code}: {r.text[:200]}"
         return r.json(), ""
+
+    def command(self, kind: str, setup_id: str | None = None, **payload: Any) -> tuple[bool, str]:
+        """Queue APPROVE / REJECT / PAUSE / RESUME. The engine checks and answers it on its next cycle."""
+        headers = {"X-API-Token": API_TOKEN} if API_TOKEN else {}
+        body = {"kind": kind, "setup_id": setup_id} | payload
+        try:
+            r = requests.post(f"{self.base_url}/api/commands", json=body, headers=headers, timeout=self.timeout)
+        except requests.RequestException as exc:
+            return False, f"API not reachable ({type(exc).__name__})"
+        if r.status_code != 200:
+            return False, f"API returned {r.status_code}: {r.text[:200]}"
+        return True, f"Command #{r.json()['command_id']} queued; the engine answers it within a second."
 
     def events(self, limit: int = 50, category: str | None = None, search: str | None = None) -> list[dict]:
         params: dict[str, Any] = {"limit": limit}
@@ -80,7 +93,9 @@ def header_rows(snap: dict[str, Any]) -> list[tuple[str, str]]:
         ("Account type", str(acct.get("trade_mode_text", "-"))),
         ("Broker server", str(acct.get("server", "-"))),
         ("Symbol", str(snap.get("symbol"))),
-        ("Trading mode", "MONITOR ONLY (no order code in this build)"),
+        ("Trading mode", trading_text(snap)),
+        ("Can send orders", "YES (demo account)" if (snap.get("trading") or {}).get("can_send")
+         else "NO: " + "; ".join((snap.get("trading") or {}).get("blockers") or ["unknown"])),
         ("Server time", f"{snap.get('server_time_text', '-')} ({off.get('text', 'offset unknown')})"),
         ("Snapshot", f"#{snap.get('snapshot_id')} at {snap.get('created_utc')} UTC"),
     ]
@@ -97,8 +112,6 @@ SETUP_COLUMNS = ["TF", "Direction", "Score", "Phase", "Setup ID", "Source", "Liq
 QUALITY_COLUMNS = ["TF", "Direction", "HTF /10", "Liquidity /15", "Sweep /15", "Displacement /15",
                    "Structure /15", "FVG /10", "Retest /10", "Rejection /5", "Reward/risk /5", "Raw", "Final",
                    "Forced to 0 because"]
-NOT_READY_NOTE = ("No setup can become READY in this build: the reward/risk check belongs to the Phase 4 risk "
-                  "engine, so every risk preview is invalid. Scores are shown for validation only.")
 SWEEP_COLUMNS = ["Event ID", "TF", "Direction", "Level", "Level price", "Candle (server)", "High", "Low", "Close",
                  "Active"]
 ANALYSIS_COLUMNS = ["TF", "Last-bar structure", "Displacement", "FVG (info)", "OTE (info)", "Pivot break"]
@@ -175,3 +188,81 @@ def analysis_rows(snap: dict[str, Any]) -> list[list[Any]]:
             f"{a['ote']} {fmt_price(a['ote_lower'], digits)}-{fmt_price(a['ote_upper'], digits)}"
         out.append([a["timeframe"], a["structure"], a["displacement"], fvg, ote, a["choch"]])
     return out
+
+
+# --- Phase 4: trading, risk, exposure ----------------------------------------
+RISK_COLUMNS = ["TF", "Direction", "Valid", "Risk engine result", "Entry", "Stop loss", "Take profit", "Lots",
+                "Risk money", "Reward/risk", "Spread (points)"]
+ORDER_COLUMNS = ["ID", "UTC", "Setup ID", "TF", "Side", "Lots", "SL", "TP", "Mode", "Status", "Retcode", "Deal",
+                 "Price", "Message"]
+
+
+def trading_text(snap: dict[str, Any]) -> str:
+    t = snap.get("trading") or {}
+    if not t:
+        return "-"
+    text = f"{t.get('mode')} | InpEnableAutoTrading {'ON' if t.get('enable_auto_trading') else 'OFF'}"
+    if t.get("paused"):
+        text += " | PAUSED"
+    return text
+
+
+def risk_rows(snap: dict[str, Any]) -> list[list[Any]]:
+    digits = (snap.get("symbol_spec") or {}).get("digits", 2)
+    rows = []
+    for c in (snap.get("strategy") or {}).get("candidates", []):
+        rp = c.get("risk") or {}
+        has = bool(rp.get("entry"))
+        rows.append([
+            c["timeframe"], c.get("direction", "-"), "YES" if rp.get("valid") else "no", rp.get("reason", "-"),
+            fmt_price(rp.get("entry"), digits) if has else "-",
+            fmt_price(rp.get("stop_loss"), digits) if rp.get("stop_loss") else "-",
+            fmt_price(rp.get("take_profit"), digits) if rp.get("take_profit") else "-",
+            f"{rp['volume']:.2f}" if rp.get("volume") else "-",
+            f"{rp['risk_money']:.2f}" if rp.get("risk_money") else "-",
+            f"{rp['reward_risk']:.2f}" if rp.get("reward_risk") else "-",
+            rp.get("spread_points") or "-",
+        ])
+    return rows
+
+
+def exposure_rows(snap: dict[str, Any]) -> list[tuple[str, str]]:
+    e = snap.get("exposure") or {}
+    if not e.get("available"):
+        return [("Exposure", "positions or orders could not be read")]
+    m = e.get("manual") or {}
+    g = snap.get("daily_guard") or {}
+    return [
+        ("This bot (magic) open", "YES" if e.get("ours") else "no"),
+        ("Manual positions buy / sell", f"{m.get('buy_positions', 0)} / {m.get('sell_positions', 0)}"),
+        ("Manual pending buy / sell", f"{m.get('buy_pending', 0)} / {m.get('sell_pending', 0)} "
+                                      f"({m.get('pending_types', 'NONE')})"),
+        ("Other EA exposure", (e.get("other_ea") or {}).get("details", "-")),
+        ("External exposure detail", (e.get("external") or {}).get("details", "-")),
+        ("Daily guard", g.get("reason", "-")),
+        ("Trades today (this bot)", str(g.get("trades_today", "-"))),
+        ("Daily net / loss limit", f"{g.get('daily_net', 0):.2f} / -{g.get('daily_limit_money', 0):.2f}" if g else "-"),
+    ]
+
+
+def proposal(snap: dict[str, Any]) -> dict[str, Any] | None:
+    t = snap.get("trading") or {}
+    return t.get("proposal") if t.get("mode") == "MANUAL_APPROVAL" else None
+
+
+def proposal_text(pr: dict[str, Any], digits: int) -> str:
+    return (f"{pr['side']} {pr['volume']:.2f} lots on {pr['timeframe']} | entry about {fmt_price(pr['entry'], digits)}"
+            f" | SL {fmt_price(pr['stop_loss'], digits)} | TP {fmt_price(pr['take_profit'], digits)} | "
+            f"RR {pr['reward_risk']:.2f} | risk {pr['risk_money']:.2f} | quality {pr['quality']}/100")
+
+
+def approve_payload(pr: dict[str, Any]) -> dict[str, float]:
+    return {"volume": pr["volume"], "stop_loss": pr["stop_loss"], "take_profit": pr["take_profit"]}
+
+
+def order_rows(snap: dict[str, Any]) -> list[list[Any]]:
+    digits = (snap.get("symbol_spec") or {}).get("digits", 2)
+    return [[o["id"], o["created_utc"], o["setup_id"], o["timeframe"], o["side"], f"{o['volume']:.2f}",
+             fmt_price(o["stop_loss"], digits), fmt_price(o["take_profit"], digits), o["mode"], o["status"],
+             o.get("retcode") or "-", o.get("deal") or "-", fmt_price(o.get("price"), digits) if o.get("price") else "-",
+             o.get("message") or ""] for o in (snap.get("trading") or {}).get("orders", [])]

@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.4.0 - Phase 4: risk engine and demo-only execution (signal-only by default)
+
+Added
+* `risk/preview.py`: CalculateRiskPreview with the EA's gate order and reason texts, using the broker's own
+  profit and margin calculations (fails closed if either is unavailable).
+* `risk/daily_guard.py`, `risk/exposure.py`, `risk/volume.py`: GetDailyGuardStatus, GetExternalSymbolExposure,
+  AuditExposureChanges, ManualExposureAllowsDirection, GetManualExposureBreakdown, HasOtherEAExposure,
+  HasOurOpenExposure, NormalizeVolumeToStep.
+* `execution/executor.py`: ExecuteSelectedCandidate in three modes (SIGNAL_ONLY default, MANUAL_APPROVAL,
+  FULL_AUTO), with approve / reject / pause / resume commands and an orders table.
+* `mt5_connector/order_execution.py`: the only module that sends orders (market deal with SL/TP). It re-checks
+  that the account is DEMO immediately before sending.
+* `execution/paper.py` and `engine --synthetic --paper`: in-memory fills for trying the pipeline without MT5.
+* MT5 provider: positions, pending orders, deals, order_calc_profit, order_calc_margin.
+* API: `POST /api/commands` and `GET /api/commands/{id}`, optional `XLS_API_TOKEN`.
+* Dashboards: Trading section (web) and tab (desktop) with mode, blockers, pause/resume, approval card, risk table,
+  exposure and daily guard, orders; header row "Can send orders".
+* `core/mqlmath.py`: MathRound / NormalizeDouble rounding (halves away from zero). The spread in points now uses it.
+* 70 new unit tests (189 in total), including the order-containment tests in `test_no_order_code.py`.
+
+Safety layers beyond M36.1 (documented in the README)
+* Non-DEMO accounts are refused in this build, regardless of `demo_account_only`.
+* At most one order per setup ID (orders table written before sending).
+* Pause switch; EXECUTION_BLOCKED and the risk-preview log line are recorded on change, not every second.
+
+Known differences from the EA (not strategy changes)
+* MT5's Python API has no equivalent of `MQL_TRADE_ALLOWED` (the EA's own "Allow Algo Trading" box); the account's
+  expert-trading permission (`trade_expert`) is checked in its place, with the terminal and account permissions.
+* When the symbol allows neither FOK nor IOC filling, the MQL5 trade class keeps its default; this port uses RETURN.
+* The daily-guard history query extends one day past the last tick time so no just-filled deal is missed; this can
+  only make the guard stricter.
+* The Phase 3 text `RISK ENGINE NOT YET MIGRATED` is replaced by the real risk engine. If broker state cannot be read
+  in a cycle, a confirmed setup shows `BROKER STATE UNAVAILABLE - BLOCKED`.
+
+
 ## 0.3.0 - Phase 3: entry and quality engine (parity mode, no trading)
 
 Added

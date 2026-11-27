@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 from ..core.models import AccountSnapshot, Candle, SymbolSpec, TerminalSnapshot, TickSnapshot, Timeframe
 from ..core.series import Series
+from ..execution.paper import PaperBroker
 
 
 def _is_weekend(ts: int) -> bool:
@@ -55,7 +56,13 @@ class SyntheticProvider:
         seed: int = 7,
         start_price: float = 2650.0,
         digits: int = 3,
+        paper_trading: bool = False,
+        spread_points: int = 160,
     ):
+        """``paper_trading`` reports a demo account with trading permitted, so the execution
+        pipeline can run against the in-memory paper broker. Default off: monitoring only."""
+        self.paper_trading = paper_trading
+        self.spread = spread_points
         self.symbol = symbol
         self.digits = digits
         self.point = 10.0**-digits
@@ -99,6 +106,7 @@ class SyntheticProvider:
         self._bars[Timeframe.W1] = aggregate(d1, Timeframe.W1)
         self._bars[Timeframe.MN1] = aggregate(d1, Timeframe.MN1)
         self._last = m1[-1]
+        self.paper = PaperBroker(symbol, self.tick, contract_size=100.0, leverage=100, balance=10_000.0)
 
     # Provider protocol -------------------------------------------------
     def connect(self) -> bool:
@@ -118,7 +126,7 @@ class SyntheticProvider:
 
     def tick(self) -> TickSnapshot | None:
         bid = self._last.close
-        ask = round(bid + 160 * self.point, self.digits)
+        ask = round(bid + self.spread * self.point, self.digits)
         t = self._last.time + 59
         return TickSnapshot(t, t * 1000, bid, ask)
 
@@ -158,9 +166,28 @@ class SyntheticProvider:
             profit=0.0,
             trade_mode=0,
             trade_mode_text="DEMO",
-            trade_allowed=False,
-            trade_expert=False,
+            trade_allowed=self.paper_trading,
+            trade_expert=self.paper_trading,
         )
 
     def terminal(self) -> TerminalSnapshot | None:
-        return TerminalSnapshot(True, False, "SYNTHETIC", "Synthetic provider", 0, "")
+        return TerminalSnapshot(True, self.paper_trading, "SYNTHETIC", "Synthetic provider", 0, "")
+
+    # Broker state and paper execution ------------------------------------
+    def positions(self):
+        return self.paper.positions()
+
+    def orders(self):
+        return self.paper.orders()
+
+    def deals_between(self, server_from: int, server_to: int):
+        return self.paper.deals_between(server_from, server_to)
+
+    def calc_profit(self, is_sell: bool, volume: float, price_open: float, price_close: float):
+        return self.paper.calc_profit(is_sell, volume, price_open, price_close)
+
+    def calc_margin(self, is_sell: bool, volume: float, price: float):
+        return self.paper.calc_margin(is_sell, volume, price)
+
+    def send_market_order(self, request):
+        return self.paper.send_market_order(request)

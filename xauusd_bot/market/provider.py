@@ -9,7 +9,9 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from ..core.models import AccountSnapshot, SymbolSpec, TerminalSnapshot, TickSnapshot, Timeframe
+from ..core.models import (AccountSnapshot, DealInfo, OrderInfo, PositionInfo, SymbolSpec, TerminalSnapshot,
+                           TickSnapshot, Timeframe)
+from ..execution.orders import OrderRequest, OrderResult
 from ..core.series import Series
 
 
@@ -36,3 +38,16 @@ class MarketDataProvider(Protocol):
     def account(self) -> AccountSnapshot | None: ...
 
     def terminal(self) -> TerminalSnapshot | None: ...
+
+    # Broker state and maths (Phase 4). ``None`` means "could not be read": callers fail closed.
+    def positions(self) -> list[PositionInfo] | None: ...
+
+    def orders(self) -> list[OrderInfo] | None: ...
+
+    def deals_between(self, server_from: int, server_to: int) -> list[DealInfo] | None: ...
+
+    def calc_profit(self, is_sell: bool, volume: float, price_open: float, price_close: float) -> float | None: ...
+
+    def calc_margin(self, is_sell: bool, volume: float, price: float) -> float | None: ...
+
+    def send_market_order(self, request: OrderRequest) -> OrderResult: ...

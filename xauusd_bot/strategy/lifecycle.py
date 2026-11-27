@@ -19,8 +19,7 @@ FVG is no longer checked), D4 (an invalidated candidate is recreated from the sa
 sweep while the sweep is still active) and D13 (newest FVG chosen, no minimum gap).
 The phase strings are identical to the EA so dashboards and logs match.
 
-Risk, scoring and execution are later phases; ``RiskPreview`` here only carries the
-fields this function resets in the EA.
+The risk preview itself is calculated in ``risk/preview.py`` (Phase 4).
 """
 
 from __future__ import annotations
@@ -42,7 +41,7 @@ PHASE_REJECTION_CONFIRMED = "REJECTION CONFIRMED - WAIT RISK ENGINE"
 
 @dataclass(slots=True)
 class RiskPreview:
-    """RiskPreview struct (94-105). Calculated by the Phase 4 risk engine."""
+    """RiskPreview struct (94-105), filled by risk/preview.py."""
 
     valid: bool = False
     reason: str = "NO CONFIRMED SETUP"
@@ -58,22 +57,17 @@ class RiskPreview:
         return asdict(self)
 
 
-RISK_ENGINE_PENDING = "RISK ENGINE NOT YET MIGRATED (PHASE 4) - NO TRADE POSSIBLE"
+BROKER_STATE_UNAVAILABLE = "BROKER STATE UNAVAILABLE - BLOCKED"
 
 
-def risk_preview_until_phase4(a: TFAnalysis, rp: RiskPreview) -> None:
-    """First lines of CalculateRiskPreview (1708-1715); the rest arrives in Phase 4.
-
-    Keeps the EA's "SETUP NOT READY" reason for unfinished setups and states plainly
-    why a fully confirmed setup cannot become READY yet.
-    """
+def risk_preview_without_broker(a: TFAnalysis, rp: RiskPreview) -> None:
+    """CalculateRiskPreview when no broker state could be read this cycle: fail closed."""
     rp.valid = False
     rp.reason = "SETUP NOT READY"
     rp.entry = rp.stop_loss = rp.take_profit = rp.volume = rp.risk_money = rp.reward_risk = 0.0
     rp.spread_points = 0
-    if not a.candidate_active or a.setup_phase != PHASE_REJECTION_CONFIRMED:
-        return
-    rp.reason = RISK_ENGINE_PENDING
+    if a.candidate_active and a.setup_phase == PHASE_REJECTION_CONFIRMED:
+        rp.reason = BROKER_STATE_UNAVAILABLE
 
 
 def body_or_minimum(c, point: float) -> float:

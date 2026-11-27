@@ -1,13 +1,20 @@
-"""Live MetaTrader 5 market data provider (read-only)."""
+"""Live MetaTrader 5 provider: market data, broker state and broker maths.
+
+Order sending is delegated to ``order_execution.py``, the only module allowed to do it.
+"""
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from ..config.settings import AppSettings
-from ..core.models import AccountSnapshot, Candle, SymbolSpec, TerminalSnapshot, TickSnapshot, Timeframe
+from ..core.models import (AccountSnapshot, Candle, DealInfo, OrderInfo, PositionInfo, SymbolSpec,
+                           TerminalSnapshot, TickSnapshot, Timeframe)
+from ..execution.orders import OrderRequest, OrderResult
 from ..core.series import Series
 from .connection import MT5Connection
+from .order_execution import send_market_order
 
 ACCOUNT_TRADE_MODE = {0: "DEMO", 1: "CONTEST", 2: "REAL"}
 SYMBOL_TRADE_MODE = {0: "DISABLED", 1: "LONG ONLY", 2: "SHORT ONLY", 3: "CLOSE ONLY", 4: "FULL"}
@@ -152,6 +159,51 @@ class MT5Provider:
             build=int(t.build),
             path=str(t.path),
         )
+
+    # Broker state (Phase 4) ----------------------------------------------
+    def positions(self) -> list[PositionInfo] | None:
+        raw = self.mt5.positions_get(symbol=self.symbol)
+        if raw is None:
+            return None if self._failed() else []
+        return [PositionInfo(int(x.ticket), str(x.symbol), int(x.magic), int(x.type) == 0, float(x.volume),
+                             float(x.price_open), float(x.sl), float(x.tp), float(x.profit), float(x.swap),
+                             str(x.comment), int(x.time)) for x in raw]
+
+    def orders(self) -> list[OrderInfo] | None:
+        raw = self.mt5.orders_get(symbol=self.symbol)
+        if raw is None:
+            return None if self._failed() else []
+        return [OrderInfo(int(x.ticket), str(x.symbol), int(x.magic), int(x.type), float(x.volume_current),
+                          float(x.price_open), float(x.sl), float(x.tp), str(x.comment), int(x.time_setup))
+                for x in raw]
+
+    def deals_between(self, server_from: int, server_to: int) -> list[DealInfo] | None:
+        """HistorySelect + deals. Times are server time, passed the same way bar times are read."""
+        raw = self.mt5.history_deals_get(datetime.fromtimestamp(server_from, tz=timezone.utc),
+                                         datetime.fromtimestamp(server_to, tz=timezone.utc))
+        if raw is None:
+            return None if self._failed() else []
+        return [DealInfo(int(x.ticket), str(x.symbol), int(x.magic), int(x.type), int(x.entry), float(x.profit),
+                         float(x.swap), float(x.commission), float(getattr(x, "fee", 0.0)), float(x.volume),
+                         float(x.price), int(x.time), int(x.order), str(x.comment)) for x in raw]
+
+    def _failed(self) -> bool:
+        """MT5 returns None both for errors and, on some builds, for 'nothing found' (error code 1)."""
+        err = self.mt5.last_error()
+        return not (isinstance(err, tuple) and err and err[0] == 1)
+
+    def calc_profit(self, is_sell: bool, volume: float, price_open: float, price_close: float) -> float | None:
+        kind = self.mt5.ORDER_TYPE_SELL if is_sell else self.mt5.ORDER_TYPE_BUY
+        v = self.mt5.order_calc_profit(kind, self.symbol, volume, price_open, price_close)
+        return None if v is None else float(v)
+
+    def calc_margin(self, is_sell: bool, volume: float, price: float) -> float | None:
+        kind = self.mt5.ORDER_TYPE_SELL if is_sell else self.mt5.ORDER_TYPE_BUY
+        v = self.mt5.order_calc_margin(kind, self.symbol, volume, price)
+        return None if v is None else float(v)
+
+    def send_market_order(self, request: OrderRequest) -> OrderResult:
+        return send_market_order(self.mt5, request)
 
     def activity_counts(self, days: int = 30) -> dict:
         """Read-only counts used as the baseline for acceptance test I4 (no orders sent).

@@ -95,13 +95,13 @@ def test_api_serves_same_snapshot_to_every_client():
     ev = api.get("/api/events", params={"category": "SYSTEM"}).json()
     assert ev and all(e["category"] == "SYSTEM" for e in ev)
     rows = dict(header_rows(a))
-    assert rows["Data source"] == "SYNTHETIC" and rows["Trading mode"].startswith("MONITOR ONLY")
+    assert rows["Data source"] == "SYNTHETIC" and rows["Trading mode"].startswith("SIGNAL_ONLY")
 
 
-def test_api_has_no_write_endpoints():
+def test_api_only_write_endpoint_is_commands():
     app = create_app(Repository(":memory:"))
-    methods = {m for r in app.routes for m in getattr(r, "methods", set())}
-    assert methods <= {"GET", "HEAD"}
+    writes = {(r.path, m) for r in app.routes for m in getattr(r, "methods", set()) if m not in ("GET", "HEAD")}
+    assert writes == {("/api/commands", "POST")}
 
 
 def test_run_check_on_synthetic_passes():

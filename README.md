@@ -2,12 +2,15 @@
 
 Python migration of the **M36.1** MQL5 liquidity-sweep Expert Advisor for MetaTrader 5 (Exness, `XAUUSDm`).
 
-> **Current version: 0.3.0, Phase 3 (entry and quality engine).** This build only *monitors*: it connects to MT5,
-> reads all nine timeframes, builds the M36.1 liquidity map, detects sweeps, runs the M36.1 setup lifecycle
-> (displacement, structure, FVG, retracement, rejection), scores every candidate out of 100, ranks the timeframes
-> and explains what each setup is waiting for, in **parity mode**, defects included, and shows all of it on a web
-> and a desktop dashboard. **It contains no order code and cannot trade.** A unit test (`tests/unit/test_no_order_code.py`)
-> fails the build if order functions appear in the package.
+> **Current version: 0.4.0, Phase 4 (risk engine and demo-only execution).** The bot now runs the full M36.1
+> pipeline: liquidity map, sweeps, setup lifecycle, quality score, the broker-based risk preview (daily guard,
+> manual and other-EA exposure, stop, target, lot size, margin) and order execution.
+>
+> **By default it still sends nothing.** The default mode is `SIGNAL_ONLY` and the M36.1 switch
+> `enable_auto_trading` is `false`. Sending an order needs a deliberate change to *both*, and a **DEMO** account:
+> this build refuses any live account, whatever the settings say. All order code is in one module,
+> `mt5_connector/order_execution.py`; `tests/unit/test_no_order_code.py` fails the build if order functions appear
+> anywhere else, or if anything could modify, close or cancel a position or order.
 
 The source analysis that this work follows is in [`docs/M36_1_analysis.html`](docs/M36_1_analysis.html).
 
@@ -56,19 +59,50 @@ pins each one. Fixes will come as separate switches, each approved by you, off b
 | Score breakdown, NEXT step and DETAIL diagnostics | `strategy/diagnostics.py` | 2406-2450, 2509-2602 |
 | Dashboards: score column, Quality section/tab, selector line, audit, `QUALITY` event category | `dashboard/` | - |
 
-**No setup can become READY in this build.** In M36.1 a READY setup needs a valid risk preview (stop, target,
-volume, reward/risk, daily guard), which is the Phase 4 risk engine. Until then every risk preview is invalid, the
-reward/risk category scores 0, and a fully confirmed setup shows
-`RISK ENGINE NOT YET MIGRATED (PHASE 4) - NO TRADE POSSIBLE`. Scores are for validation against the EA only.
+### Phase 4 additions (risk engine and execution)
 
-Not yet included (later phases): risk engine, exposure checks, manual approval, orders.
+| Area | Module | M36.1 source |
+|---|---|---|
+| Risk preview: same gate order and reason texts as the EA | `risk/preview.py` | 1706-1935 |
+| Daily guard (loss limit from day-start balance, max trades), fails closed without history | `risk/daily_guard.py` | 1514-1564 |
+| Manual / other-EA / own exposure by magic number, exposure audit | `risk/exposure.py` | 1439-1491, 1566-1704 |
+| Lot step rounding (never rounds up to the minimum lot) | `risk/volume.py` | 1377-1404 |
+| ExecuteSelectedCandidate with the three modes | `execution/executor.py` | 1937-2033 |
+| The only module that sends orders (market BUY/SELL with SL/TP) | `mt5_connector/order_execution.py` | 1980-1995 |
+| In-memory paper broker for `--synthetic --paper` and tests | `execution/paper.py` | - |
+| Approve / reject / pause / resume, queued through the API | `api/server.py`, `database/repository.py` | - |
+| Dashboards: Trading section/tab, risk table, exposure, daily guard, approvals, orders | `dashboard/` | - |
+
+**Trading modes** (`XLS_TRADING_MODE`):
+
+| Mode | What happens when a setup is READY |
+|---|---|
+| `SIGNAL_ONLY` (default) | A `READY SIGNAL` event with entry, SL, TP, lots and RR. Nothing is ever sent. |
+| `MANUAL_APPROVAL` | The trade appears on both dashboards with Approve and Reject. An approval is valid for 60 s (`XLS_APPROVAL_TIMEOUT_SECONDS`) and only for the exact lots, SL and TP shown; if the preview changes, it must be approved again. Every EA check still runs before sending. |
+| `FULL_AUTO` | Sent automatically, as M36.1 does with `InpEnableAutoTrading = true`. |
+
+**Safety layers added on top of M36.1** (they never make the bot trade more than the EA would):
+
+* Live accounts are refused in this build even if `demo_account_only = false`; the order module checks the account
+  again immediately before sending.
+* At most one order per setup ID. The order is written to the database as `SENDING` before it is sent, so a crash
+  or restart can never resend it. M36.1 could re-enter the same setup after its first trade closed, if the setup was
+  recreated from the same sweep (defect D4); this guard prevents that. Tell me if you want EA behaviour instead.
+* A **Pause new orders** button on both dashboards. Nothing ever closes or modifies positions: M36.1 has no trade
+  management, and neither has this bot.
+* `EXECUTION_BLOCKED` and the risk-preview log line are recorded when they change, not every second.
+* If the order call itself fails with an exception, the outcome is unknown; the setup stays locked and the event log
+  says to check the terminal.
+
+Not yet included (later phases): historical replay and backtesting (Phase 6), VPS service setup (Phase 7).
 
 ## Requirements
 
 * Windows 10/11 or Windows Server (the `MetaTrader5` Python package is Windows-only)
 * Python 3.11, 3.12 or 3.13 (64-bit)
 * MetaTrader 5 terminal from Exness, installed and logged in to a **demo** account
-* In MT5: *Tools > Options > Expert Advisors > Allow algorithmic trading* is **not** needed for Phase 1
+* In MT5: *Algo Trading* must be switched on only when you want demo orders (Phase 4 acceptance); it is not needed
+  for signal-only use
 
 ## Install (Windows, PowerShell)
 
@@ -106,7 +140,19 @@ xauusd-bot desktop       # 3. desktop dashboard
 ```
 
 No MT5 available yet? `xauusd-bot engine --synthetic` runs on generated prices so you can try the dashboards.
-Both dashboards then show a red **SYNTHETIC DATA** banner.
+Both dashboards then show a red **SYNTHETIC DATA** banner. Add `--paper` to let the trading pipeline fill orders in
+memory (synthetic prices do not move, so setups are rare there; the unit tests drive the full trade path).
+
+### Enabling demo orders (only for the Phase 4 acceptance tests)
+
+1. Copy `xauusd_bot/config/profiles/m36_1_parity.toml` to, for example, `profiles/demo_trading.toml` and set
+   `enable_auto_trading = true` in the copy. Every other value stays M36.1; the dashboards list any difference.
+2. In PowerShell: `$env:XLS_PARAMETERS_FILE = "profiles\demo_trading.toml"` and
+   `$env:XLS_TRADING_MODE = "MANUAL_APPROVAL"` (start with manual approval, not `FULL_AUTO`).
+3. Optional: `$env:XLS_API_TOKEN = "<a long random string>"` in the engine *and* dashboard windows, so only your
+   dashboards can approve.
+4. In MT5 switch on *Algo Trading*. Start the engine and both dashboards. The header row **Can send orders** must say
+   `YES (demo account)`; otherwise it lists exactly what is blocking.
 
 Logs: `logs/xauusd_bot.log` (rotating). Events: SQLite `data/xauusd_bot.sqlite3`, searchable on both dashboards and
 via `http://127.0.0.1:8765/api/events?search=PDH`.
@@ -135,6 +181,21 @@ writes one CSV file. It has not been compiled by the developer, because MetaEdit
 environment; please report any compile error text.
 
 Please send the `check*.json` files and the `compare_levels.py` output back; Phase 1 is only accepted once these pass.
+
+## Phase 4 acceptance procedure (Exness DEMO account only)
+
+| ID | How to run | Pass condition |
+|---|---|---|
+| E1 | Default settings, run the engine for a session | No order sent (I4 counts unchanged); READY setups appear as `READY SIGNAL` events |
+| E2 | Run the M36.1 EA (validation build, auto trading off) on the same demo chart | When both show the same READY setup, entry, SL, TP, lots and RR match the EA dashboard, or every difference is explained |
+| E3 | Place a manual BUY on XAUUSDm by hand, wait for a SELL setup | Risk engine shows `MANUAL BUY EXPOSURE CONFLICTS WITH EA SELL - BLOCKED`; nothing sent |
+| E4 | Demo trading enabled, `MANUAL_APPROVAL`: approve one READY trade | One position in MT5 with magic 9261109, comment `XLS M36 <TF>`, SL/TP as shown; `ORDER_ACCEPTED` in the lifecycle log and CSV |
+| E5 | Press **Reject** on the next proposal; then **Pause** and wait for another | Rejected setup never sent; while paused, `EXECUTION_BLOCKED Trading is paused` and nothing sent |
+| E6 | While our position is open, wait for another READY setup | `EXECUTION_BLOCKED This EA already has an open position...` |
+| E7 | Log in to a real account with demo trading enabled | `Can send orders: NO`, nothing sent |
+
+Only after these pass on demo will we discuss `FULL_AUTO`, and only after a demo validation period agreed with you
+will live trading be considered.
 
 ## Project status and history
 
