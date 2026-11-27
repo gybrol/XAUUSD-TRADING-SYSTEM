@@ -1,0 +1,46 @@
+# M36.1 parity profile: every value equals the EA source default.
+# Changing a value here changes strategy behaviour; changes are logged at start-up.
+
+[parameters]
+symbol = ""         # InpSymbol (13). Blank = use the application symbol setting.
+timer_seconds = 1          # InpTimerSeconds (14)
+bars_to_load = 500        # InpBarsToLoad (15)
+show_dashboard = true       # InpShowDashboard (16)
+draw_liquidity_levels = true       # InpDrawLiquidityLevels (17)
+print_events = true       # InpPrintEvents (18)
+swing_left_bars = 3          # InpSwingLeftBars (19): older side of pivot
+swing_right_bars = 3          # InpSwingRightBars (20): newer side, confirms pivot
+swing_lookback = 150        # InpSwingLookback (21)
+sweep_max_age_bars = 3          # InpSweepMaxAgeBars (22)
+asian_start_hour = 0          # InpAsianStartHour (23), broker server time
+asian_end_hour = 6          # InpAsianEndHour (24), broker server time, exclusive
+use_previous_day_levels = true       # InpUsePreviousDayLevels (25)
+use_asian_session_levels = true       # InpUseAsianSessionLevels (26)
+use_h1_swing_levels = true       # InpUseH1SwingLevels (27)
+use_m15_swing_levels = true       # InpUseM15SwingLevels (28)
+atr_period = 14         # InpATRPeriod (29)
+displacement_atr_multiple = 1.20       # InpDisplacementATRMultiple (30)
+min_body_to_range = 0.65       # InpMinBodyToRange (31)
+structure_lookback = 12         # InpStructureLookback (32)
+draw_fvg = true       # InpDrawFVG (33)
+draw_ote = true       # InpDrawOTE (34)
+fvg_max_age_bars = 30         # InpFVGMaxAgeBars (35)
+pivot_left_bars = 3          # InpPivotLeftBars (36)
+pivot_right_bars = 3          # InpPivotRightBars (37)
+setup_expiry_bars = 20         # InpSetupExpiryBars (38)
+invalidate_on_opposite_bos = true       # InpInvalidateOnOppositeBOS (39)
+use_htf_conflict_priority = true       # InpUseHTFConflictPriority (40)
+rejection_wick_body_ratio = 1.20       # InpRejectionWickBodyRatio (41)
+minimum_quality_score = 70         # InpMinimumQualityScore (42)
+enable_auto_trading = false      # InpEnableAutoTrading (43)
+max_deviation_points = 30         # InpMaxDeviationPoints (44)
+block_on_manual_exposure = true       # InpBlockOnManualExposure (45)
+demo_account_only = true       # InpDemoAccountOnly (46)
+persist_lifecycle_log = true       # InpPersistLifecycleLog (47)
+risk_percent = 0.50       # InpRiskPercent (48)
+daily_loss_limit_percent = 3.00       # InpDailyLossLimitPercent (49)
+max_trades_per_day = 3          # InpMaxTradesPerDay (50)
+max_spread_points = 100        # InpMaxSpreadPoints (51)
+min_reward_risk = 2.00       # InpMinRewardRisk (52)
+sl_atr_buffer = 0.25       # InpSL_ATR_Buffer (53)
+magic_number = 9261109    # InpMagicNumber (54)

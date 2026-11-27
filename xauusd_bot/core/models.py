@@ -1,0 +1,198 @@
+"""Shared domain models. No MetaTrader5 imports here.
+
+Time convention: every ``int`` timestamp is MT5 *server time* expressed as seconds,
+exactly as MT5 returns bar and tick times (server wall-clock encoded as if it were
+UTC). Use ``core.clock`` to turn them into calendar fields. This matches M36.1,
+which works in server time throughout (TimeCurrent, bar times, D1 boundaries).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum, IntEnum
+
+
+class Timeframe(str, Enum):
+    M1 = "M1"
+    M5 = "M5"
+    M15 = "M15"
+    M30 = "M30"
+    H1 = "H1"
+    H4 = "H4"
+    D1 = "D1"
+    W1 = "W1"
+    MN1 = "MN1"
+
+    @property
+    def seconds(self) -> int:
+        """Same values as MQL5 PeriodSeconds(); MN1 uses MQL5's fixed 30 days."""
+        return _PERIOD_SECONDS[self]
+
+
+_PERIOD_SECONDS = {
+    Timeframe.M1: 60,
+    Timeframe.M5: 300,
+    Timeframe.M15: 900,
+    Timeframe.M30: 1800,
+    Timeframe.H1: 3600,
+    Timeframe.H4: 14400,
+    Timeframe.D1: 86400,
+    Timeframe.W1: 604800,
+    Timeframe.MN1: 2592000,
+}
+
+# M36.1 g_timeframes order (lines 148-152). Order matters for parity.
+ALL_TIMEFRAMES: tuple[Timeframe, ...] = tuple(Timeframe)
+
+
+class LevelSource(IntEnum):
+    """ENUM_LEVEL_SOURCE (lines 61-67)."""
+
+    PREVIOUS_DAY = 0
+    ASIAN_SESSION = 1
+    H1_SWING = 2
+    M15_SWING = 3
+
+    @property
+    def label(self) -> str:
+        # SourceName() lines 2078-2088
+        return {0: "PREVIOUS DAY", 1: "ASIAN", 2: "H1 SWING", 3: "M15 SWING"}[int(self)]
+
+
+@dataclass(frozen=True, slots=True)
+class Candle:
+    time: int  # bar open time, server time seconds
+    open: float
+    high: float
+    low: float
+    close: float
+    tick_volume: int = 0
+    spread: int = 0
+    real_volume: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class LiquidityLevel:
+    """LiquidityLevel struct (lines 69-77). ``valid`` is implicit: only valid levels are stored."""
+
+    name: str
+    price: float
+    formed: int
+    source: LevelSource
+    is_high: bool
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "price": self.price,
+            "formed": self.formed,
+            "source": self.source.label,
+            "side": "HIGH" if self.is_high else "LOW",
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class SymbolSpec:
+    name: str
+    digits: int
+    point: float
+    volume_min: float
+    volume_max: float
+    volume_step: float
+    trade_stops_level: int
+    trade_freeze_level: int
+    trade_contract_size: float
+    trade_tick_value: float
+    trade_tick_size: float
+    trade_mode: int
+    trade_mode_text: str
+    filling_mode: int
+    currency_profit: str
+    currency_margin: str
+    description: str = ""
+
+    def to_dict(self) -> dict:
+        return {k: getattr(self, k) for k in self.__slots__}
+
+
+@dataclass(frozen=True, slots=True)
+class TickSnapshot:
+    time: int  # server time seconds
+    time_msc: int
+    bid: float
+    ask: float
+    last: float = 0.0
+
+    def spread_points(self, point: float) -> int:
+        # M36.1 line 1759: (int)MathRound((ask-bid)/point)
+        return int(round((self.ask - self.bid) / point)) if point > 0 else 0
+
+    def to_dict(self) -> dict:
+        return {k: getattr(self, k) for k in self.__slots__}
+
+
+@dataclass(frozen=True, slots=True)
+class AccountSnapshot:
+    login: int
+    server: str
+    company: str
+    name: str
+    currency: str
+    leverage: int
+    balance: float
+    equity: float
+    margin: float
+    margin_free: float
+    profit: float
+    trade_mode: int
+    trade_mode_text: str  # DEMO / CONTEST / REAL
+    trade_allowed: bool
+    trade_expert: bool
+
+    @property
+    def is_demo(self) -> bool:
+        return self.trade_mode_text == "DEMO"
+
+    def to_dict(self) -> dict:
+        d = {k: getattr(self, k) for k in self.__slots__}
+        d["is_demo"] = self.is_demo
+        return d
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalSnapshot:
+    connected: bool
+    trade_allowed: bool
+    company: str
+    name: str
+    build: int
+    path: str
+
+    def to_dict(self) -> dict:
+        return {k: getattr(self, k) for k in self.__slots__}
+
+
+@dataclass(slots=True)
+class TimeframeStatus:
+    """Per-TF scanner state, as in ScanOneTimeframe (lines 394-427) plus validation."""
+
+    timeframe: Timeframe
+    ready: bool = False
+    bars_available: int = 0
+    status: str = "WAITING FOR DATA"
+    last_closed_bar: int = 0
+    last_closed_close: float = 0.0
+    forming_bar: int = 0
+    validation_issues: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "timeframe": self.timeframe.value,
+            "ready": self.ready,
+            "bars_available": self.bars_available,
+            "status": self.status,
+            "last_closed_bar": self.last_closed_bar,
+            "last_closed_close": self.last_closed_close,
+            "forming_bar": self.forming_bar,
+            "validation_issues": list(self.validation_issues),
+        }

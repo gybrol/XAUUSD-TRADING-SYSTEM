@@ -1,0 +1,224 @@
+"""Command-line entry point.
+
+  xauusd-bot engine [--synthetic] [--no-api]   run the engine (and the local API)
+  xauusd-bot api                               serve the API from the database only
+  xauusd-bot web                               open the Streamlit dashboard
+  xauusd-bot desktop                           open the PySide6 dashboard
+  xauusd-bot check [--synthetic]               one-shot Phase 1 acceptance check (JSON report)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import logging.handlers
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from . import PHASE, __version__
+from .config.settings import AppSettings
+from .config.trading_parameters import PARITY_PROFILE, changed_from_defaults, load_parameters
+from .core.models import ALL_TIMEFRAMES
+
+log = logging.getLogger("xauusd_bot")
+
+
+def setup_logging(log_dir: Path = Path("logs")) -> None:
+    log_dir.mkdir(parents=True, exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    console = logging.StreamHandler()
+    console.setFormatter(fmt)
+    rotating = logging.handlers.RotatingFileHandler(
+        log_dir / "xauusd_bot.log", maxBytes=10_000_000, backupCount=10, encoding="utf-8"
+    )
+    rotating.setFormatter(fmt)
+    root.handlers[:] = [console, rotating]
+
+
+def _provider(settings: AppSettings, params, synthetic: bool):
+    symbol = params.symbol or settings.symbol
+    if synthetic:
+        from .market.synthetic import SyntheticProvider
+
+        return SyntheticProvider(symbol=symbol)
+    from .mt5_connector.provider import MT5Provider
+
+    return MT5Provider(settings, symbol)
+
+
+def _start_api(settings: AppSettings, repo) -> threading.Thread:
+    import uvicorn
+
+    from .api.server import create_app
+
+    config = uvicorn.Config(create_app(repo), host=settings.api_host, port=settings.api_port, log_level="warning")
+    server = uvicorn.Server(config)
+    t = threading.Thread(target=server.run, name="api", daemon=True)
+    t.start()
+    log.info("API on http://%s:%s/api/snapshot", settings.api_host, settings.api_port)
+    return t
+
+
+def cmd_engine(args: argparse.Namespace) -> int:
+    from .database.repository import Repository
+    from .engine.runner import Engine
+
+    settings = AppSettings.from_env()
+    params = load_parameters(settings.parameters_file)
+    repo = Repository(settings.db_path)
+    log.info("Settings: %s", settings.redacted())
+    if not args.no_api:
+        _start_api(settings, repo)
+    engine = Engine(params, _provider(settings, params, args.synthetic), repo,
+                    str(settings.parameters_file or PARITY_PROFILE))
+    stop = threading.Event()
+    try:
+        engine.run_forever(stop)
+    except KeyboardInterrupt:
+        stop.set()
+    return 0
+
+
+def cmd_api(_: argparse.Namespace) -> int:
+    import uvicorn
+
+    from .api.server import create_app
+    from .database.repository import Repository
+
+    settings = AppSettings.from_env()
+    uvicorn.run(create_app(Repository(settings.db_path)), host=settings.api_host, port=settings.api_port)
+    return 0
+
+
+def cmd_web(_: argparse.Namespace) -> int:
+    app = Path(__file__).parent / "dashboard" / "web_app.py"
+    return subprocess.call([sys.executable, "-m", "streamlit", "run", str(app)])
+
+
+def cmd_desktop(_: argparse.Namespace) -> int:
+    from .dashboard.desktop_app import main as desktop_main
+
+    return desktop_main()
+
+
+def run_check(provider, params, wait_for_tick_seconds: float = 0.0) -> dict[str, Any]:
+    """Phase 1 acceptance check (tests I1, I2 and the I4 baseline). Read-only."""
+    from .core.clock import format_server
+    from .market.candle_validation import validate_series
+    from .market.scanner import TimeframeScanner
+    from .strategy.liquidity import build_liquidity_map
+
+    report: dict[str, Any] = {
+        "version": __version__,
+        "phase": PHASE,
+        "data_source": provider.source_name,
+        "checked_at_utc": datetime.now(tz=timezone.utc).isoformat(timespec="seconds"),
+        "parameters_changed_from_m36_1": {k: list(v) for k, v in changed_from_defaults(params).items()},
+        "checks": {},
+    }
+    checks = report["checks"]
+    connected = provider.connect()
+    checks["I1_connect"] = {"pass": connected, "error": "" if connected else provider.last_error()}
+    if not connected:
+        report["pass"] = False
+        return report
+
+    acct = provider.account()
+    term = provider.terminal()
+    spec = provider.symbol_spec()
+    report["terminal"] = term.to_dict() if term else None
+    report["account"] = (
+        {k: v for k, v in acct.to_dict().items() if k not in ("name",)} if acct else None
+    )
+    report["symbol_spec"] = spec.to_dict() if spec else None
+    checks["I1_demo_account"] = {"pass": bool(acct and acct.is_demo),
+                                 "trade_mode": acct.trade_mode_text if acct else None}
+    checks["I1_symbol"] = {"pass": spec is not None, "symbol": provider.symbol}
+
+    tick = provider.tick()
+    deadline = time.monotonic() + wait_for_tick_seconds
+    while tick is None and time.monotonic() < deadline:
+        time.sleep(0.5)
+        tick = provider.tick()
+    if tick and spec:
+        report["tick"] = tick.to_dict() | {"time_text": format_server(tick.time),
+                                           "spread_points": tick.spread_points(spec.point),
+                                           "spread_price": round(tick.ask - tick.bid, spec.digits)}
+    checks["I1_tick"] = {"pass": bool(tick and tick.bid > 0 and tick.ask >= tick.bid)}
+
+    scanner = TimeframeScanner(params)
+    tf_rows = []
+    all_ready = True
+    for tf in ALL_TIMEFRAMES:
+        series = provider.rates(tf, params.bars_to_load)
+        scanner.scan_one(tf, series)
+        st = scanner.status[tf]
+        val = validate_series(series, tf) if len(series) else None
+        all_ready &= st.ready
+        tf_rows.append({
+            "tf": tf.value, "bars": len(series), "required": scanner.min_bars, "ready": st.ready,
+            "last_closed_bar": format_server(st.last_closed_bar),
+            "validation_ok": val.ok if val else False,
+            "issues": val.issues() if val else ["no data"],
+        })
+    report["timeframes"] = tf_rows
+    checks["I2_nine_timeframes"] = {"pass": all_ready}
+
+    if spec:
+        now = tick.time if tick else scanner.status[ALL_TIMEFRAMES[0]].forming_bar
+        levels = build_liquidity_map(params, provider.rates, now, spec.point, spec.digits)
+        report["liquidity"] = [lv.to_dict() | {"formed_text": format_server(lv.formed)} for lv in levels]
+        checks["liquidity_map_built"] = {"pass": len(levels) > 0, "count": len(levels)}
+
+    counts = getattr(provider, "activity_counts", None)
+    if callable(counts):
+        report["I4_baseline_activity"] = counts()
+
+    report["pass"] = all(c.get("pass") for c in checks.values())
+    return report
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    settings = AppSettings.from_env()
+    params = load_parameters(settings.parameters_file)
+    provider = _provider(settings, params, args.synthetic)
+    try:
+        report = run_check(provider, params, wait_for_tick_seconds=5.0)
+    finally:
+        provider.shutdown()
+    text = json.dumps(report, indent=2, default=str)
+    print(text)
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+    return 0 if report.get("pass") else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="xauusd-bot", description=f"XAUUSD bot {__version__} - {PHASE}")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("engine", help="run the engine and local API")
+    p.add_argument("--synthetic", action="store_true", help="use generated data instead of MT5")
+    p.add_argument("--no-api", action="store_true", help="do not start the API in this process")
+    p.set_defaults(func=cmd_engine)
+    sub.add_parser("api", help="serve the API from the database").set_defaults(func=cmd_api)
+    sub.add_parser("web", help="open the web dashboard").set_defaults(func=cmd_web)
+    sub.add_parser("desktop", help="open the desktop dashboard").set_defaults(func=cmd_desktop)
+    p = sub.add_parser("check", help="one-shot Phase 1 acceptance check")
+    p.add_argument("--synthetic", action="store_true")
+    p.add_argument("--output", help="also write the JSON report to this file")
+    p.set_defaults(func=cmd_check)
+    args = parser.parse_args(argv)
+    setup_logging()
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

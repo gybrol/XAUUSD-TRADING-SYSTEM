@@ -1,0 +1,137 @@
+"""Streamlit web dashboard (Phase 1: read-only monitor).
+
+Run with:  xauusd-bot web      (or: streamlit run xauusd_bot/dashboard/web_app.py)
+It reads the engine's local API; it never talks to MT5 itself.
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+import streamlit as st
+
+from xauusd_bot.dashboard.client import (
+    STALE_AFTER_SECONDS,
+    ApiClient,
+    fmt_money,
+    fmt_price,
+    header_rows,
+    snapshot_age_seconds,
+)
+
+st.set_page_config(page_title="XAUUSD bot", layout="wide")
+client = ApiClient()
+
+
+def render() -> None:
+    snap, err = client.snapshot()
+    if snap is None:
+        st.error(err)
+        return
+
+    age = snapshot_age_seconds(snap)
+    if snap.get("data_source") == "SYNTHETIC":
+        st.warning("SYNTHETIC DATA: generated prices for testing the dashboard. Not a real market.")
+    if age is not None and age > STALE_AFTER_SECONDS:
+        st.error(f"Snapshot is {age:.0f}s old. The engine may have stopped.")
+    st.info("Phase 1: monitoring only. This build contains no order code and cannot trade.")
+
+    digits = (snap.get("symbol_spec") or {}).get("digits", 2)
+    acct = snap.get("account") or {}
+    tick = snap.get("tick") or {}
+
+    st.title(f"XAUUSD liquidity-sweep bot - {snap.get('symbol')}")
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Bid", fmt_price(tick.get("bid"), digits))
+    c2.metric("Ask", fmt_price(tick.get("ask"), digits))
+    spread = tick.get("spread_points")
+    c3.metric(
+        "Spread (points)",
+        "-" if spread is None else str(spread),
+        help=f"M36.1 limit {tick.get('max_spread_points')} points; price spread {tick.get('spread_price')}",
+    )
+    c4.metric("Equity", fmt_money(acct.get("equity"), acct.get("currency", "")))
+    c5.metric("Account", acct.get("trade_mode_text", "-"))
+    if tick and not tick.get("spread_within_m36_limit", True):
+        st.warning(f"Current spread {spread} points is above the M36.1 limit of {tick.get('max_spread_points')}.")
+
+    left, right = st.columns([1, 1])
+    with left:
+        st.subheader("Connection and session")
+        st.table(pd.DataFrame(header_rows(snap), columns=["Item", "Value"]).set_index("Item"))
+    with right:
+        st.subheader("Account")
+        rows = [
+            ("Login", acct.get("login")),
+            ("Balance", fmt_money(acct.get("balance"), acct.get("currency", ""))),
+            ("Equity", fmt_money(acct.get("equity"), acct.get("currency", ""))),
+            ("Free margin", fmt_money(acct.get("margin_free"), acct.get("currency", ""))),
+            ("Floating P/L", fmt_money(acct.get("profit"), acct.get("currency", ""))),
+            ("Leverage", f"1:{acct.get('leverage', '-')}"),
+            ("Trading allowed (account / EA)", f"{acct.get('trade_allowed')} / {acct.get('trade_expert')}"),
+        ]
+        st.table(pd.DataFrame(rows, columns=["Item", "Value"]).astype(str).set_index("Item"))
+
+    st.subheader("Timeframe scanner (all nine, independent of any chart)")
+    tf_rows = []
+    for t in snap.get("timeframes", []):
+        v = t.get("validation") or {}
+        tf_rows.append({
+            "TF": t["timeframe"],
+            "Ready": "OK" if t["ready"] else "--",
+            "Bars": t["bars_available"],
+            "Status": t["status"],
+            "Last closed bar": t.get("last_closed_bar_text"),
+            "Close": fmt_price(t.get("last_closed_close"), digits),
+            "Gaps (non-weekend)": v.get("gap_count", "-"),
+            "Validation": "; ".join(t.get("validation_issues") or []) or "OK",
+        })
+    st.dataframe(pd.DataFrame(tf_rows), hide_index=True, width="stretch")
+
+    liq = snap.get("liquidity") or {}
+    st.subheader(f"Liquidity map ({liq.get('count', 0)} levels, built {liq.get('built_at_text', '-')} server time)")
+    lv = pd.DataFrame([
+        {
+            "Name": x["name"],
+            "Side": x["side"],
+            "Price": fmt_price(x["price"], digits),
+            "Source": x["source"],
+            "Formed (server)": x.get("formed_text"),
+        }
+        for x in liq.get("levels", [])
+    ])
+    if lv.empty:
+        st.write("No liquidity levels yet.")
+    else:
+        st.dataframe(lv, hide_index=True, width="stretch")
+
+    with st.expander("Symbol specification"):
+        st.json(snap.get("symbol_spec") or {})
+    with st.expander("Strategy parameters (M36.1 parity check)"):
+        changed = (snap.get("parameters") or {}).get("changed_from_m36_1") or {}
+        if changed:
+            st.warning(f"{len(changed)} parameter(s) differ from M36.1 defaults")
+            st.json(changed)
+        else:
+            st.success("All 42 parameters equal the M36.1 defaults.")
+        st.json((snap.get("parameters") or {}).get("values") or {})
+
+    st.subheader("Event log")
+    f1, f2 = st.columns([1, 2])
+    category = f1.selectbox("Category", ["", "SYSTEM", "CONFIG", "CONNECTION", "DATA", "LIQUIDITY"])
+    search = f2.text_input("Search")
+    ev = client.events(limit=200, category=category or None, search=search or None)
+    if ev:
+        st.dataframe(
+            pd.DataFrame(ev)[["id", "created_utc", "category", "event", "message"]],
+            hide_index=True,
+            width="stretch",
+        )
+    else:
+        st.write("No events.")
+
+
+if hasattr(st, "fragment"):
+    st.fragment(run_every=2)(render)()
+else:  # older Streamlit: manual refresh
+    render()
+    st.button("Refresh")

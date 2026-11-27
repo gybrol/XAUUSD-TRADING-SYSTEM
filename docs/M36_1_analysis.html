@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M36.1 source analysis</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: clinical engineering audit, conclusion first, every claim tied to a line number.
+   IDEA: a journal-style code review memo, the kind a quant desk files before a migration.
+   PICTURE: the setup lifecycle drawn as a pipeline of eight gates with its exits.
+   COLOUR and TYPE: white, ink #14110f, ultramarine #1d2bd8, cool grey; Spectral 500 headings, Inter text.
+   LAYOUT: one reading column up to 860px, wide tables break out, sticky section links above 900px. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e18);--ink:light-dark(#14110f,#e9e8f2);--mute:light-dark(#5d6170,#9da1b5);--rule:light-dark(#e2e4ea,#262a3d);--acc:light-dark(#1d2bd8,#8f99ff);--panel:light-dark(#f4f5f8,#151829);--crit:light-dark(#b3261e,#ff8a80);--high:light-dark(#a15c00,#ffb74d);--med:light-dark(#4a5568,#b8c0d6)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.col{max-width:900px;margin:0 auto}
+.wide{max-width:1180px;margin:0 auto}
+h1,h2,h3{font-family:Spectral,Georgia,serif;font-weight:500;line-height:1.1;text-wrap:balance;margin:0 0 .5em}
+h1{font-size:clamp(32px,4.6vw,48px)}
+h2{font-size:clamp(26px,3vw,34px);margin-top:1.6em;padding-top:.6em;border-top:1px solid var(--rule)}
+h3{font-size:21px;margin-top:1.4em}
+p,li{max-width:72ch}
+.lede{font-size:18px;color:var(--mute)}
+a{color:var(--acc)}
+code{font:14px/1.4 ui-monospace,Consolas,monospace;background:var(--panel);padding:1px 4px;border-radius:3px;overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--panel);padding:14px;border-radius:6px;font:13px/1.5 ui-monospace,Consolas,monospace}
+pre code{background:none;padding:0}
+nav.scroll{display:flex;gap:18px;overflow-x:auto;padding:10px max(5vw,16px);border-bottom:1px solid var(--rule);background:var(--bg);font-size:14px;white-space:nowrap}
+nav.scroll a{flex:none;text-decoration:none}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+html{scroll-padding-top:72px}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:12px 0 20px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:600;background:var(--panel)}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:14px;margin:22px 0}
+.key{background:var(--panel);padding:16px;border-radius:8px}
+.key b{display:block;font-family:Spectral,serif;font-size:26px;font-weight:500;color:var(--acc);line-height:1.1;margin-bottom:4px}
+.pipe{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,128px),1fr));gap:8px;margin:20px 0 8px;counter-reset:s}
+.st{position:relative;background:var(--panel);border-top:4px solid var(--acc);padding:12px 10px 10px;border-radius:4px;font-size:13px;line-height:1.35}
+.st b{display:block;font-size:14px;margin-bottom:4px}
+.st small{color:var(--mute);display:block;margin-top:6px}
+.st.x{border-top-color:var(--crit)}
+.exits{font-size:14px;color:var(--mute)}
+.sev{display:inline-block;font-size:12px;font-weight:600;padding:1px 7px;border-radius:10px;border:1px solid currentColor;margin-right:6px;white-space:nowrap}
+.c{color:var(--crit)}.h{color:var(--high)}.m{color:var(--med)}
+.finding{border-left:3px solid var(--rule);padding:2px 0 2px 14px;margin:18px 0}
+.finding h3{margin:0 0 6px;font-size:19px}
+.finding p{margin:6px 0}
+.bars{margin:16px 0}
+.bar{display:grid;grid-template-columns:9.5em minmax(0,1fr) 4.5em;gap:10px;align-items:center;font-size:14px;margin:5px 0}
+.track{background:var(--panel);height:16px;border-radius:3px;position:relative;overflow:hidden}
+.fill{position:absolute;inset:0 auto 0 0;background:var(--acc);opacity:.35}
+.fillmin{position:absolute;inset:0 auto 0 0;background:var(--acc)}
+.legend{font-size:13px;color:var(--mute)}
+.ask{background:var(--panel);border-left:4px solid var(--acc);padding:16px 18px;border-radius:4px;margin:20px 0}
+.copy{font:500 14px Inter,sans-serif;min-height:44px;padding:0 16px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);border-radius:6px;cursor:pointer}
+.copy:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+footer{color:var(--mute);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}.bar{grid-template-columns:7em minmax(0,1fr) 4em}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+
+<header class="band"><div class="col">
+<h1>M36.1 works as a careful sweep pipeline, but six defects change which trades it takes</h1>
+<p class="lede">Source audit of <code>XAUUSD_MultiTimeframe_Liquidity_Sweep_EA_M36_1_MANUAL_EXPOSURE_LABEL_FIXED.mq5</code> before the Python migration. Analysis only: no code was written or changed. Prepared 27 November 2026.</p>
+
+<div class="keys">
+<div class="key"><b>2,762 lines read</b>All 97,664 bytes, end of file reached at <code>TimeframeIndex()</code> (line 2755 to 2762). 42 inputs, 73 functions.</div>
+<div class="key"><b>Score scale is 100</b>The nine categories sum to 10+15+15+15+15+10+10+5+5 = 100. The 95-point concern in the brief does not hold.</div>
+<div class="key"><b>D1 and W1 never vote</b>They are skipped by the analyser, so HTF priority comes only from H1 (±1) and H4 (±2).</div>
+<div class="key"><b>Fast M1 sweeps cannot trade</b>Cross-timeframe de-duplication usually gives the sweep to M1, and M1 may never execute.</div>
+</div>
+
+<p>The trading sequence in the source matches the brief's description closely: closed-candle sweep, post-sweep displacement, post-displacement structure break, post-structure FVG, retracement, rejection, risk engine, then a 70/100 gate. The problems are in the plumbing around that sequence. My recommendation is to port M36.1 in a <strong>parity mode</strong> that reproduces it exactly, including its defects, so Python can be checked candle by candle against the EA. Each fix then ships as a named, separately approved switch. Phase 1 (MT5 data, liquidity map, both dashboards, no orders) does not depend on any of the decisions below and can start once you approve it.</p>
+</div></header>
+
+<nav class="scroll" aria-label="Sections">
+<a href="#arch">1 Architecture</a><a href="#seq">2 Sequence</a><a href="#inputs">3 Inputs</a><a href="#score">4 Scoring</a><a href="#bugs">5 Defects</a><a href="#brief">Brief vs source</a><a href="#py">6 Python design</a><a href="#p1">7 Phase 1</a><a href="#decide">Decisions</a>
+</nav>
+
+<main class="band"><div class="col">
+
+<h2 id="arch">1. Technical architecture</h2>
+<p>M36.1 is a single-file, timer-driven EA. <code>OnTick()</code> is empty (line 363); all work happens in <code>OnTimer()</code> every <code>InpTimerSeconds</code> (default 1 s), so the chart timeframe has no influence on scanning. Each timer cycle runs this fixed pipeline (lines 368 to 385):</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Step</th><th>Function (lines)</th><th>What it actually does</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>ScanAllTimeframes</code> 387–427</td><td>Copies 500 bars on all 9 TFs (M1…MN1), marks a TF ready when at least 20 bars exist, records the last closed bar <code>rates[1]</code>. Bookkeeping only.</td></tr>
+<tr><td>2</td><td><code>BuildLiquidityMap</code> 467–594</td><td>Every 5 s: clears and rebuilds up to 32 levels. Order: PDH, PDL, Asian high/low, up to 4 H1 swing highs and 4 lows, up to 4 M15 swing highs and 4 lows. Levels within 2 points of an existing same-side level are dropped.</td></tr>
+<tr><td>3</td><td><code>DetectSweeps</code> 604–640, <code>RegisterSweep</code> 642–707</td><td>On M1, M5, M15, M30, H1, once per new closed candle, tests that candle against every level. Registers a sweep unless the same level was already swept on any TF in an overlapping or adjacent window.</td></tr>
+<tr><td>4</td><td><code>ExpireSweeps</code> 709–720</td><td>Deactivates a sweep more than 3 bars old on its own TF.</td></tr>
+<tr><td>5</td><td><code>AnalyzeAllTimeframes</code> 726–831</td><td>For M1…H4 only (D1, W1, MN1 skipped at line 731): ATR, last-bar displacement, last-bar range break (<code>structure</code>), informational FVG and OTE. Display and HTF input only.</td></tr>
+<tr><td>6</td><td><code>UpdateSetupCandidates</code> 1105–1375</td><td>The state machine. One candidate slot per entry TF (M1, M5, M15, M30), tied to a sweep detected on that same TF.</td></tr>
+<tr><td>7</td><td><code>UpdateRiskPreviews</code> 2035–2050, <code>CalculateRiskPreview</code> 1706–1935</td><td>For candidates at the rejection phase: daily guard, exposure, conflicts, spread, SL, TP, R:R, lot size, margin, stop level.</td></tr>
+<tr><td>8</td><td><code>SelectBestQualityTimeframe</code> 2452–2507</td><td>Scores every candidate (0–100), picks the best developing one for display and the best ready one for execution.</td></tr>
+<tr><td>9</td><td><code>ExecuteSelectedCandidate</code> 1937–2033</td><td>Only if <code>InpEnableAutoTrading</code> is true: market order with SL/TP via <code>CTrade</code>.</td></tr>
+<tr><td>10</td><td><code>GetExternalSymbolExposure</code>, <code>AuditExposureChanges</code>, <code>UpdateDashboard</code></td><td>Exposure audit to the lifecycle CSV and a 70-row on-chart dashboard.</td></tr>
+</tbody></table></div>
+
+<h3>Data structures</h3>
+<ul>
+<li><code>LiquidityLevel</code> (69): name, price, formed time, source enum, isHigh, valid. Names are not unique: all four H1 swing highs are called "H1 SWING HIGH".</li>
+<li><code>SweepEvent</code> (79): eventId <code>LEVELNAME_PERIOD_x_candletime</code>, level name and price, sweep candle high, low, close, time, <code>confirmedAt</code> (candle close time), TF, direction, active. Ring of 16.</li>
+<li><code>TFAnalysis</code> (109): per-TF analysis plus the single candidate for that TF (phase string, timestamps of sweep, displacement, structure, FVG, rejection, FVG bounds, sweep high/low, IDs).</li>
+<li><code>RiskPreview</code> (94): valid flag, reason, entry, SL, TP, volume, risk money, R:R, spread.</li>
+</ul>
+<p>All state is in memory. Nothing about sweeps or candidates survives a restart; only the daily guard rebuilds itself from MT5 history. The lifecycle CSV (<code>XLS_M36_&lt;symbol&gt;_lifecycle.csv</code> in Common Files, line 258) is write-only audit.</p>
+
+<h2 id="seq">2. Trading sequence and setup state machine</h2>
+<p>The phase is stored as a string in <code>setupPhase</code>. Transitions happen at most once per newly closed candle on the candidate's own TF (line 1218), except invalidation by opposite BOS and expiry, which are checked every timer tick.</p>
+
+<div class="pipe">
+<div class="st"><b>1 Sweep</b>Closed candle wicks beyond a level and closes back inside. <small>RegisterSweep 642</small></div>
+<div class="st"><b>2 Wait displacement</b>Earliest candle after the sweep with body ≥ 1.20×ATR14, body/range ≥ 0.65, right direction. <small>995–1040</small></div>
+<div class="st"><b>3 Wait structure</b>First later candle closing beyond the prior 12-bar low (sell) or high (buy). <small>1046–1103</small></div>
+<div class="st"><b>4 Wait FVG</b>3-candle gap whose newest candle is after the structure candle. <small>1271–1311</small></div>
+<div class="st"><b>5 Wait retracement</b>Last closed candle's range overlaps the FVG. <small>1348</small></div>
+<div class="st"><b>6 Wait rejection</b>Same-direction candle with wick ≥ 1.20×body. <small>1356–1373</small></div>
+<div class="st"><b>7 Risk engine</b>Phase "REJECTION CONFIRMED". Risk preview recalculated every second. <small>1706</small></div>
+<div class="st"><b>8 Ready / order</b>Not M1, risk valid, score ≥ 70, best score, M5 &gt; M15 &gt; M30 on ties. <small>2452, 1937</small></div>
+</div>
+<p class="exits"><strong>Exits:</strong> expired when the sweep is more than 20 bars old (1179) · invalidated by opposite BOS after the sweep (1194) · FVG older than 30 bars (1315) · a close through the FVG's far edge (1329) · superseded by a newer sweep on the same TF (1138) · after a successful order, "ORDER EXECUTED" (2017). A broker rejection leaves the candidate active and retries after 30 s.</p>
+
+<h3>Exact rules, as coded</h3>
+<ol>
+<li><strong>Candidate creation (1124–1173).</strong> For each of M1, M5, M15, M30, the active sweep with the highest array index whose <em>timeframe equals this TF</em> starts a candidate. Direction comes from the sweep. Setup ID is <code>SETUP_</code> + sweep ID.</li>
+<li><strong>Displacement (995).</strong> Walks forward from the bar after the sweep. ATR is a simple average of true range over 14 bars ending at, and including, the candidate bar (<code>CalculateATR</code> 833). Search can find a candle up to the 20-bar expiry.</li>
+<li><strong>Structure (1046).</strong> Starts at the bar after the displacement. For each bar, the reference is the min low (sell) or max high (buy) of the 12 bars immediately before it, which can include the displacement and sweep candles. A plain range break: there is no BOS versus CHoCH distinction in setup confirmation.</li>
+<li><strong>FVG (1271).</strong> Searches <code>k = 1…min(sweepAge, 30)</code>, newest first, and takes the first match. So it picks the most recent qualifying gap, not the earliest. No minimum gap size.</li>
+<li><strong>FVG invalidation (1329).</strong> Last closed candle closes above the upper edge (sell) or below the lower edge (buy).</li>
+<li><strong>Touch (1348).</strong> <code>low ≤ FVG upper and high ≥ FVG lower</code> on the last closed candle.</li>
+<li><strong>Rejection (1356).</strong> Sell: bearish candle, upper wick ≥ 1.20 × max(body, 1 point). Buy: mirror. The close does not have to leave the FVG.</li>
+<li><strong>Once rejection is set, processing stops (1223).</strong> Only sweep-age expiry and opposite BOS can end the candidate afterwards (see defect D3).</li>
+<li><strong>Risk engine (1706).</strong> Order of blocking checks: daily guard → manual exposure direction → other-EA exposure → opposing active setup on another entry TF → live tick → spread ≤ 100 points → ATR (MT5 <code>iATR</code>, shift 1) → SL = sweep candle high + 0.25×ATR (sell) or low − 0.25×ATR (buy) → TP = nearest opposite-side level beyond entry → sides valid → R:R ≥ 2.0 → risk 0.5% of equity (rejects &gt; 5%) → <code>OrderCalcProfit</code> lot sizing, floored to step, never raised to the minimum → final loss ≤ budget + 0.01 → free margin → broker stops level.</li>
+<li><strong>Execution (1937).</strong> Blocks if: auto trading off, demo-only and account is live, trading permissions off, this EA already has a position or order on the symbol, the same setup was rejected under 30 s ago, score &lt; 70 or preview invalid. Rechecks manual and other-EA exposure, then sends a market order (price 0, deviation 30 points, filling by symbol, comment <code>XLS M36 &lt;TF&gt;</code>). DONE, PLACED and DONE_PARTIAL count as success.</li>
+</ol>
+<p>There is no trade management after entry: no breakeven, trailing, partials or time exit. The position lives until SL or TP. Only one EA position per symbol at a time.</p>
+
+<h2 id="inputs">3. All inputs and defaults</h2>
+<div class="scroll"><table>
+<thead><tr><th>Input (line)</th><th class="n">Default</th><th>Used for</th></tr></thead>
+<tbody>
+<tr><td>InpSymbol (13)</td><td class="n">""</td><td>Blank = chart symbol</td></tr>
+<tr><td>InpTimerSeconds (14)</td><td class="n">1</td><td>Timer period; must be ≥ 1</td></tr>
+<tr><td>InpBarsToLoad (15)</td><td class="n">500</td><td>Bars copied per TF; must be ≥ 100</td></tr>
+<tr><td>InpShowDashboard (16)</td><td class="n">true</td><td>On-chart panel</td></tr>
+<tr><td>InpDrawLiquidityLevels (17)</td><td class="n">true</td><td>Chart lines (M15 swings never drawn)</td></tr>
+<tr><td>InpPrintEvents (18)</td><td class="n">true</td><td>Experts-log printing</td></tr>
+<tr><td>InpSwingLeftBars (19)</td><td class="n">3</td><td>Liquidity swing, older side</td></tr>
+<tr><td>InpSwingRightBars (20)</td><td class="n">3</td><td>Liquidity swing, newer side (confirmation)</td></tr>
+<tr><td>InpSwingLookback (21)</td><td class="n">150</td><td>Liquidity swing bars; also caps pivot search</td></tr>
+<tr><td>InpSweepMaxAgeBars (22)</td><td class="n">3</td><td>Sweep active window on its TF</td></tr>
+<tr><td>InpAsianStartHour (23)</td><td class="n">0</td><td>Server time</td></tr>
+<tr><td>InpAsianEndHour (24)</td><td class="n">6</td><td>Server time, exclusive</td></tr>
+<tr><td>InpUsePreviousDayLevels (25)</td><td class="n">true</td><td>PDH/PDL</td></tr>
+<tr><td>InpUseAsianSessionLevels (26)</td><td class="n">true</td><td>Asian high/low</td></tr>
+<tr><td>InpUseH1SwingLevels (27)</td><td class="n">true</td><td>H1 swings</td></tr>
+<tr><td>InpUseM15SwingLevels (28)</td><td class="n">true</td><td>M15 swings</td></tr>
+<tr><td>InpATRPeriod (29)</td><td class="n">14</td><td>All ATR calculations</td></tr>
+<tr><td>InpDisplacementATRMultiple (30)</td><td class="n">1.20</td><td>Displacement body ÷ ATR</td></tr>
+<tr><td>InpMinBodyToRange (31)</td><td class="n">0.65</td><td>Displacement body ÷ range</td></tr>
+<tr><td>InpStructureLookback (32)</td><td class="n">12</td><td>Range-break window; OTE range</td></tr>
+<tr><td>InpDrawFVG (33)</td><td class="n">true</td><td>Chart only</td></tr>
+<tr><td>InpDrawOTE (34)</td><td class="n">true</td><td>Chart only</td></tr>
+<tr><td>InpFVGMaxAgeBars (35)</td><td class="n">30</td><td>FVG search window and FVG expiry</td></tr>
+<tr><td>InpPivotLeftBars (36)</td><td class="n">3</td><td>Pivot for opposite-break check</td></tr>
+<tr><td>InpPivotRightBars (37)</td><td class="n">3</td><td>Pivot for opposite-break check</td></tr>
+<tr><td>InpSetupExpiryBars (38)</td><td class="n">20</td><td>Candidate life, counted from the sweep candle</td></tr>
+<tr><td>InpInvalidateOnOppositeBOS (39)</td><td class="n">true</td><td>Opposite-break invalidation</td></tr>
+<tr><td>InpUseHTFConflictPriority (40)</td><td class="n">true</td><td>False = HTF always neutral (5 points)</td></tr>
+<tr><td>InpRejectionWickBodyRatio (41)</td><td class="n">1.20</td><td>Rejection wick ÷ body</td></tr>
+<tr><td>InpMinimumQualityScore (42)</td><td class="n">70</td><td>Execution gate</td></tr>
+<tr><td>InpEnableAutoTrading (43)</td><td class="n">false</td><td>Order sending</td></tr>
+<tr><td>InpMaxDeviationPoints (44)</td><td class="n">30</td><td>Market-order slippage</td></tr>
+<tr><td>InpBlockOnManualExposure (45)</td><td class="n">true</td><td>True = same direction allowed, opposite blocked. False = no manual check at all</td></tr>
+<tr><td>InpDemoAccountOnly (46)</td><td class="n">true</td><td>Blocks live accounts</td></tr>
+<tr><td>InpPersistLifecycleLog (47)</td><td class="n">true</td><td>CSV in Common Files</td></tr>
+<tr><td>InpRiskPercent (48)</td><td class="n">0.50</td><td>% of equity; &gt; 5 rejected</td></tr>
+<tr><td>InpDailyLossLimitPercent (49)</td><td class="n">3.00</td><td>% of reconstructed day-start balance</td></tr>
+<tr><td>InpMaxTradesPerDay (50)</td><td class="n">3</td><td>EA entry deals since server midnight</td></tr>
+<tr><td>InpMaxSpreadPoints (51)</td><td class="n">100</td><td>Spread gate, in symbol points</td></tr>
+<tr><td>InpMinRewardRisk (52)</td><td class="n">2.00</td><td>R:R gate</td></tr>
+<tr><td>InpSL_ATR_Buffer (53)</td><td class="n">0.25</td><td>SL buffer × ATR</td></tr>
+<tr><td>InpMagicNumber (54)</td><td class="n">9261109</td><td>Ownership</td></tr>
+</tbody></table></div>
+
+<h3>Hard-coded values that behave like parameters</h3>
+<p>These are not inputs but change behaviour, so Python will expose them as read-only constants in parity mode: 32 levels max (58); 16 sweeps max (59); 4 swing highs and 4 lows per TF, nearest first (567); 2-point level de-duplication (443); 3-point sweep price match (650); informational FVG minimum gap 2 points (802); OTE 62–79% (871); HTF thresholds ±3 and weights 1/2/3/4 (1413, 1423); TF preference 35/32/25/10 (2202); scoring thresholds (section 4); 5% risk cap (1858); 30 s order-retry cooldown (1966); 5 s level rebuild (372); pivot search start at shift 4.</p>
+
+<h2 id="score">4. Quality scoring audit</h2>
+<p><code>CalculateSetupQuality</code> (2383) adds nine functions, clamps to 0–100, then returns 0 for an M1 candidate without a same-direction M5 or M15 parent that has structure confirmed, and 0 when an opposite-direction candidate is active on another entry TF.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Category (lines)</th><th class="n">Max</th><th>Calculation in source</th></tr></thead>
+<tbody>
+<tr><td>HTF alignment (2350)</td><td class="n">10</td><td>Aligned 10, neutral 5, opposed 0. Neutral is never a block.</td></tr>
+<tr><td>Liquidity source (2240)</td><td class="n">15</td><td>Text match on level name: PDH/PDL 15, ASIAN 13, H1 SWING 11, M15 SWING 8.</td></tr>
+<tr><td>Sweep (2250)</td><td class="n">15</td><td>8 base; reclaim ratio = reclaim ÷ (penetration + reclaim) from the canonical sweep candle: ≥ 0.75 → +7, ≥ 0.50 → +5, ≥ 0.25 → +3.</td></tr>
+<tr><td>Displacement (2285)</td><td class="n">15</td><td>8 base; body/ATR ≥ 1.50 → +4, ≥ 1.20 → +2; body/range ≥ 0.75 → +3, ≥ 0.65 → +1. Returns 8 if data is short.</td></tr>
+<tr><td>Structure (2314)</td><td class="n">15</td><td>Bars from displacement to structure ≤ 3 → 15, else 12. Returns 10 if shifts are inconsistent.</td></tr>
+<tr><td>FVG (2330)</td><td class="n">10</td><td>FVG size ≥ 0.15 × ATR at the FVG bar → 10, else 6. Returns 6 if data is short.</td></tr>
+<tr><td>Retracement (2359)</td><td class="n">10</td><td>10 when phase is "FVG TOUCHED" or "REJECTION CONFIRMED".</td></tr>
+<tr><td>Rejection (2368)</td><td class="n">5</td><td>5 when a rejection time is stored.</td></tr>
+<tr><td>Reward/risk (2373)</td><td class="n">5</td><td>Only with a valid preview: ≥ 3.0 → 5, ≥ 2.5 → 4, ≥ 2.0 → 3.</td></tr>
+<tr><td><strong>Total</strong></td><td class="n"><strong>100</strong></td><td>The dashboard text at 2440–2449 lists the same maxima.</td></tr>
+</tbody></table></div>
+
+<h3>The 95 versus 100 question</h3>
+<p>The brief says the categories "appear to have a combined maximum of 95". They do not: 10 + 15 + 15 + 15 + 15 + 10 + 10 + 5 + 5 = 100, and the brief's own list in Part 10 also sums to 100. The scale is consistent and needs no change. <code>SetupProgressScore</code> (2209, maximum 35) is defined but never called, which may be where a different total came from.</p>
+
+<h3>What the 70 gate really filters</h3>
+<p>A candidate only reaches the ready state after every confirmation, so several categories are already earned. The minimum and maximum each category can contribute at that point:</p>
+<div class="bars" id="bars"></div>
+<p class="legend">Dark segment: points every ready candidate already has. Light segment: what quality can add. Fallback values on missing data (displacement 8, structure 10) are ignored here.</p>
+<p>The floor at the ready state is <strong>63</strong> with HTF opposed and <strong>68</strong> with HTF neutral, which is the usual case because of defect D1. With neutral HTF, a candidate needs only 2 of the 27 optional points to pass 70. So in practice the gate rejects only setups that are weak in almost every category, plus setups against an HTF bias. That is how M36.1 is built; I am not proposing to change it, but you should know the gate is narrow before judging results.</p>
+
+<h2 id="bugs">5. Defects, inconsistencies and ambiguities</h2>
+<p>Severity: <span class="sev c">Critical</span> changes which trades happen; <span class="sev h">High</span> affects safety, audit or edge cases that trade; <span class="sev m">Medium/Low</span> clarity or robustness. None of these are fixed in parity mode; each becomes a separately approved switch.</p>
+
+<div class="finding"><h3><span class="sev c">Critical</span>D1. D1 and W1 never contribute to HTF priority</h3>
+<p><code>AnalyzeAllTimeframes</code> skips D1, W1 and MN1 (731), so <code>g_analysis[6].structure</code> and <code>[7].structure</code> stay "WAITING" forever. <code>GetHTFDirectionalPriority</code> (1406) therefore adds only H1 (±1) and H4 (±2). Possible scores are −3…+3, and BUY or SELL priority exists only when H1 and H4 both show a same-direction break.</p>
+<p>Also, <code>structure</code> is a single-candle event: "BULLISH BOS" means the <em>last closed</em> bar closed above the previous 12 bars' high. It resets to "NO BREAK" on the next bar. So HTF priority is a short-lived flag (one H1 bar, one H4 bar), not a trend.</p>
+<p><em>Consequence:</em> HTF alignment is almost always neutral (5 points). The "W1 for major direction, D1 for context" design in the brief does not exist in the running EA.</p></div>
+
+<div class="finding"><h3><span class="sev c">Critical</span>D2. Fast sweeps are captured by M1, which can never trade</h3>
+<p><code>RegisterSweep</code> (642) suppresses a sweep of the same level and direction on any TF when the candle windows overlap or sit within one larger-TF period of each other (<code>syncGap</code>, 662). TFs are checked in order M1, M5, M15, M30, H1, and M1 candles close first. A candidate only starts from a sweep registered on <em>its own</em> TF (1129). M1 candidates score 0 without a parent (2398) and are excluded from execution (2473).</p>
+<p><em>Example:</em> the 10:02 M1 candle wicks above PDH and closes below it. M1 registers the sweep at 10:03. At 10:05 the M5 candle shows the same sweep and is suppressed as a duplicate; the 10:15 M15 candle too. Only an M1 candidate exists, and it can never execute, because no M5/M15 parent exists for the same excursion.</p>
+<p><em>Consequence:</em> the classic one-candle wick sweep is usually never traded. M5/M15/M30 candidates arise mainly when no single M1 candle both pierced and closed back, meaning slower, multi-minute excursions. This is likely the biggest reason for low trade frequency, and it contradicts "M5 preferred".</p></div>
+
+<div class="finding"><h3><span class="sev c">Critical</span>D3. After rejection, FVG invalidation and FVG expiry stop being checked</h3>
+<p>Line 1223: <code>if(candidateRejectionTime&gt;0) continue;</code> runs before the FVG expiry (1314) and far-edge invalidation (1329) checks. A rejected setup remains "REJECTION CONFIRMED" until the sweep is 20 bars old or an opposite BOS appears. The risk engine recalculates every second at the current bid/ask.</p>
+<p><em>Consequence:</em> if R:R was below 2.0 at rejection, or the spread was too high, the EA can enter many bars later at a price unrelated to the FVG, even after a candle has closed through it.</p></div>
+
+<div class="finding"><h3><span class="sev c">Critical</span>D4. Invalidation is undone while the sweep is still active</h3>
+<p>The creation condition (1147) is "no active candidate and an active sweep on this TF". Sweeps stay active for 3 bars, but opposite-BOS invalidation can happen 1 to 3 bars after the sweep. On the next timer tick the candidate is recreated from the same sweep with the same ID and all progress reset. If the opposite break is still on the last bar, it is invalidated again, once per second, each time writing to the lifecycle CSV (up to about 1,800 lines during a single M30 bar). Once the bar changes, the candidate simply continues as if it had never been invalidated.</p></div>
+
+<div class="finding"><h3><span class="sev c">Critical</span>D5. A candle that sweeps several levels picks the weakest source, and sweep IDs can collide</h3>
+<p>Levels are tested in build order (PDH, PDL, Asian, H1 swings, M15 swings), and each sweep is appended. The candidate takes the active sweep with the <em>highest index</em> (1127), usually the M15 swing, even when the same candle also swept PDH. That costs up to 7 liquidity points. If one outside bar sweeps a high and a low, the direction depends on array order.</p>
+<p>Event IDs are <code>levelName_TF_time</code>, and level names are shared ("H1 SWING HIGH" ×4). Two H1 swing highs swept by the same candle produce identical IDs, so <code>SweepQualityPoints</code> (2261) can read the wrong event, and the lifecycle log cannot tell them apart.</p></div>
+
+<div class="finding"><h3><span class="sev c">Critical</span>D6. M1 refinement is not implemented as refinement</h3>
+<p>The brief describes M1 refining an established M5/M15 setup. In the source, M1 runs its own independent candidate. It gets a score only when an M5/M15 candidate in the same direction has structure confirmed (2221), but it is never selected for execution (2473), and it never changes the M5/M15 entry, stop or timing. Its only effect on trading is negative: an active opposite-direction M1 candidate blocks M5/M15/M30 through <code>HasOpposingActiveSetup</code> (1493, 1739, 2400).</p></div>
+
+<div class="finding"><h3><span class="sev h">High</span>D7. Audit log flooding</h3>
+<p><code>ExecuteSelectedCandidate</code> writes EXECUTION_BLOCKED to the CSV every second while a ready setup is blocked by demo-only, permissions or existing EA exposure (1945–1961). <code>UpdateRiskPreviews</code> prints a line every second while a preview is valid (2044). A broker-rejected order is retried every 30 s with no limit (1965).</p></div>
+
+<div class="finding"><h3><span class="sev h">High</span>D8. Labels say "dry run" when orders are live</h3>
+<p>The risk reason is always "BROKER-BASED RISK CHECKS PASSED - DRY RUN ONLY" (1933); the preview log says "DRY RUN, NO ORDER" (2048); rejection says "No order sent in M33 validation build" (1370); OnInit prints "VALIDATION ONLY - NO TRADES" (352), all regardless of <code>InpEnableAutoTrading</code>. <code>#property version</code> is "36.00". The audit trail can misstate what happened.</p></div>
+
+<div class="finding"><h3><span class="sev h">High</span>D9. ATR handle created and released every second</h3>
+<p><code>CalculateRiskPreview</code> calls <code>iATR</code>, copies one value and releases the handle on every call (1775–1784). A freshly created indicator often has no data on the first <code>CopyBuffer</code>, which gives "ATR VALUE UNAVAILABLE"; whether this repeats depends on terminal caching. The EA also uses two ATR implementations: a hand-written average of true range for displacement and scoring, and MT5's <code>iATR</code> for the stop buffer. I believe MT5's built-in ATR is also a simple moving average of true range, so values should match, but Phase 2 will verify this numerically rather than assume it.</p></div>
+
+<div class="finding"><h3><span class="sev h">High</span>D10. Same-direction manual exposure has no combined risk cap</h3>
+<p><code>ManualExposureAllowsDirection</code> (1566) allows the EA to add to any amount of same-direction manual exposure. The daily guard (1516) counts only this EA's magic number, and day-start balance is "balance minus this EA's realised P/L today", so manual P/L, deposits and withdrawals today distort the 3% limit. Setting <code>InpBlockOnManualExposure=false</code> removes the manual check entirely, opposite direction included, which the input name does not suggest.</p></div>
+
+<div class="finding"><h3><span class="sev h">High</span>D11. Spread limit units must be checked on XAUUSDm</h3>
+<p>The limit is 100 <em>points</em> (1759). What that means in price depends on the symbol's digits on your Exness account. With 3 digits, 100 points is 0.100 in price, which may be tighter than typical gold spreads and would block most setups; with 2 digits it is 1.00. Phase 1 will read the real digits, point and live spread so you can judge this. The same applies to the 30-point deviation.</p></div>
+
+<div class="finding"><h3><span class="sev m">Medium</span>D12. Opposite-BOS invalidation mixes two structure definitions</h3>
+<p>Line 1195 requires both the range-break string from <code>AnalyzeOneTimeframe</code> (close beyond the prior 12-bar range) and a pivot-break timestamp from <code>UpdateConfirmedStructure</code> (close beyond the latest 3/3 pivot, in either direction). The <code>choch</code> field is display-only; no decision uses a BOS versus CHoCH distinction.</p></div>
+
+<div class="finding"><h3><span class="sev m">Medium</span>D13. FVG rules differ from their comments</h3>
+<p>FVG expiry at 30 bars (1315) can never fire under defaults, because the FVG forms after the sweep and the setup already expires 20 bars after the sweep. The search picks the <em>newest</em> qualifying FVG, although comments say chronological. The candidate FVG has no 2-point minimum gap (only the display FVG at 802 does). When an FVG is found retroactively, bars between its formation and now are never checked for touch or invalidation; only the latest bar is.</p></div>
+
+<div class="finding"><h3><span class="sev m">Medium</span>D14. Asian range covers today only</h3>
+<p><code>BuildAsianLevels</code> keeps only bars with today's date (524). Before 06:00 there are no Asian levels at all, and yesterday's range is not used. A wrap-around session (start hour after end hour) gives a wrong range, because the evening part would be today's future.</p></div>
+
+<div class="finding"><h3><span class="sev m">Medium</span>D15. Smaller lifecycle and data issues</h3>
+<ul>
+<li>A newer sweep on the same TF supersedes the existing candidate even if that candidate is at the ready stage, in either direction (1138).</li>
+<li>When 16 sweeps are stored, the oldest is overwritten even if active; after wrap-around, "highest index" is no longer "newest" (683, 1127).</li>
+<li>Levels carry no "already swept" or mitigation state; a level can be swept repeatedly during the day. There is no explicit check that a level formed before the sweep candle; with default settings this is safe by construction, but Python will check it explicitly.</li>
+<li>After a restart all setups are lost, and the last closed bar on every TF is evaluated straight away, so a sweep up to one H1 bar old can register at start-up.</li>
+<li>PDH/PDL use D1 bar index 1 (491). On Monday that is Friday. If the broker shows a Sunday D1 bar, PDH would be the short Sunday session. Needs a check on Exness data.</li>
+<li>Execution: R:R ignores the spread at TP; freeze level is not checked; partial fills count as full success; the order comment does not carry the setup ID.</li>
+<li>Dead code: <code>SetupProgressScore</code>, <code>TimeframeIndex</code>, <code>g_lastClosedPrice</code>. OTE and the informational FVG are display-only.</li>
+<li>Dashboard is cut at 70 rows and shows only the first 5 non-M15 levels.</li>
+</ul></div>
+
+<h2 id="brief">Where the brief and the source differ</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Topic</th><th>Brief says</th><th>Source does</th></tr></thead>
+<tbody>
+<tr><td>Score scale</td><td>Categories may total 95</td><td>They total 100. No defect.</td></tr>
+<tr><td>HTF weights</td><td>H1 1, H4 2, D1 3, W1 4; ±3 thresholds</td><td>Weights and thresholds coded as stated, but D1/W1 are never computed (D1).</td></tr>
+<tr><td>M1 role</td><td>Refines an established M5/M15 setup</td><td>Separate candidate, never executes, can only block others (D6).</td></tr>
+<tr><td>Duplicate suppression</td><td>Prevent duplicates across TFs</td><td>Done, but the first TF to see it wins, usually M1 (D2).</td></tr>
+<tr><td>BOS vs CHoCH</td><td>Preserve where supported</td><td>Setup uses a plain 12-bar range break. CHoCH text is display-only.</td></tr>
+<tr><td>FVG minimum gap</td><td>2 points</td><td>Only for the informational FVG. Candidate FVG has none.</td></tr>
+<tr><td>FVG expiry 30</td><td>Independent of sweep expiry</td><td>Coded, but unreachable under defaults; skipped after rejection (D3, D13).</td></tr>
+<tr><td>State machine</td><td>Ten states incl. RISK APPROVED, READY, ORDER ACCEPTED/REJECTED</td><td>Phases end at "REJECTION CONFIRMED - WAIT RISK ENGINE". Risk approval and readiness are flags, not phases. "ORDER EXECUTED" is set on success; rejection keeps the phase.</td></tr>
+<tr><td>Asian levels</td><td>Publish after session completes</td><td>Yes, but only today's session (D14).</td></tr>
+<tr><td>Daily guard</td><td>EA symbol + magic; survives restart</td><td>Yes. Day-start balance ignores manual activity (D10).</td></tr>
+<tr><td>Retry policy</td><td>No repeated submissions; idempotent</td><td>30 s cooldown, unlimited retries, no setup ID on the order.</td></tr>
+<tr><td>Server time</td><td>Determine offset, convert clearly</td><td>Uses server time everywhere and never converts. Correct for its purpose.</td></tr>
+<tr><td>Swing lookback 150</td><td>Lookback 150</td><td>Searches up to 150 bars but keeps only the nearest 4 highs and 4 lows per TF.</td></tr>
+</tbody></table></div>
+
+<h2 id="py">6. Python migration architecture</h2>
+<h3>Principles</h3>
+<ol>
+<li><strong>One engine, pure strategy core.</strong> The strategy package never imports MetaTrader5. It receives closed-candle snapshots and returns events and decisions. The same code runs live, in replay against MT5 history, and in tests.</li>
+<li><strong>Parity mode first.</strong> <code>profile = "m36_1_parity"</code> reproduces every rule above, defects included. Each fix (D1–D15) is a named flag, off by default, logged at start-up and shown on the dashboard.</li>
+<li><strong>Bar-driven, not tick-driven, for strategy.</strong> A 1 s loop polls MT5; strategy runs only when a TF has a new closed bar. Risk preview and exposure keep the 1 s cadence, as in M36.1.</li>
+<li><strong>Server time is the clock.</strong> MT5 bar timestamps are broker server time. The engine works in server time like the EA; the UTC offset is measured from tick time and shown for display only.</li>
+<li><strong>Single writer.</strong> Only the engine process talks to MT5 and sends orders. Dashboards read state and send commands (approve, reject, stop all) through a local API. Two dashboards, one engine.</li>
+<li><strong>Durable state.</strong> SQLite (WAL mode) stores levels, sweeps, candidates, decisions, orders and events, so setups survive restarts (a deliberate improvement you will approve separately; parity tests replay without it).</li>
+</ol>
+
+<h3>Package layout</h3>
+<p>Your proposed layout is good. Three changes: the <code>logging/</code> folder would shadow Python's built-in <code>logging</code> module, so I would name it <code>audit/</code>; a <code>core/</code> package holds shared data models; an <code>api/</code> package serves both dashboards.</p>
+<div style="display:flex;justify-content:flex-end"><button class="copy" id="cp" type="button">Copy layout</button></div>
+<pre><code id="tree">xauusd_bot/
+  main.py                      engine entry point (single process)
+  config/      settings.py  trading_parameters.py  profiles/m36_1_parity.toml
+  core/        models.py (Candle, Level, Sweep, Candidate, RiskPreview, Event)  clock.py  ids.py
+  mt5_connector/  connection.py account.py market_data.py symbol_specs.py
+                  order_execution.py positions.py history.py
+  strategy/    timeframe_scanner.py liquidity.py sweep_detector.py displacement.py
+               market_structure.py fvg.py rejection.py setup_state_machine.py
+               htf_priority.py quality_scoring.py candidate_selector.py atr.py
+  risk/        risk_manager.py lot_calculator.py daily_guard.py exposure_manager.py
+               margin_validator.py trade_validator.py
+  execution/   execution_engine.py manual_approval.py order_manager.py (idempotency)
+  api/         server.py (FastAPI, localhost only)  schemas.py
+  dashboard/   web_app.py (Streamlit)  desktop_app.py (PySide6)  components/
+  database/    models.py repository.py migrations/
+  audit/       event_logger.py trade_logger.py lifecycle_csv.py
+  backtesting/ historical_data.py replay.py simulator.py performance.py walk_forward.py
+  tests/       unit/ strategy_parity/ integration/ execution/ fixtures/</code></pre>
+
+<h3>Key design decisions</h3>
+<ul>
+<li><strong>Arrays and indexing.</strong> MT5's Python <code>copy_rates_from_pos</code> returns oldest first; MQL5 series arrays are newest first. A small <code>Series</code> wrapper gives <code>r[1]</code> = last closed bar, so ported logic reads like the source and avoids off-by-one errors. <code>iBarShift</code> is reimplemented with the same "not exact" semantics.</li>
+<li><strong>Broker maths.</strong> Lot sizing uses <code>mt5.order_calc_profit</code> and <code>order_calc_margin</code>, the same broker functions as the EA. If either fails, the trade is blocked (fail closed).</li>
+<li><strong>Idempotency.</strong> An <code>orders</code> table with a unique setup ID; the MT5 comment carries a short hash of the setup ID (comments are limited to about 31 characters). Retries follow a configurable policy with a maximum count.</li>
+<li><strong>Modes.</strong> SIGNAL_ONLY, MANUAL_APPROVAL, FULL_AUTO. All three run the identical pipeline; only the last step differs. An approval expires when the candidate leaves "ready" or the preview changes beyond a tolerance.</li>
+<li><strong>Deployment.</strong> The MetaTrader5 Python package is Windows-only and attaches to one installed terminal. The engine runs on the Windows VPS as a service (NSSM or Task Scheduler) with the Exness terminal; dashboards connect over localhost or an SSH tunnel.</li>
+</ul>
+
+<h2 id="p1">7. Phase 1 plan and acceptance tests</h2>
+<p><strong>Scope:</strong> MT5 connection, account and symbol data, ticks, all nine timeframes, candle validation, the M36.1 liquidity map, both dashboards. <strong>No order code is present in Phase 1 at all</strong>, not just disabled.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Step</th><th>Deliverable</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>Project skeleton, <code>pyproject.toml</code>, pinned dependencies, lint and type-check config, README with install and run commands for Windows.</td></tr>
+<tr><td>2</td><td>Typed config holding all 42 M36.1 inputs with their defaults, the same validation as <code>OnInit</code> (284–287), and the parity profile file.</td></tr>
+<tr><td>3</td><td>MT5 connector: initialise and log in, terminal and account info (demo or real), symbol select and specs (digits, point, volume min/max/step, stops and freeze level, filling modes, trade mode), tick, server-time offset.</td></tr>
+<tr><td>4</td><td>Market data for M1…MN1: closed-bar extraction, new-bar detection, validation (duplicates, gaps against the trading session, high below low, zero-range bars, forming bar flagged and never used).</td></tr>
+<tr><td>5</td><td>Liquidity map ported line by line from 467–594: PDH/PDL from D1[1]; Asian high/low with today-only and session-complete rules; H1 and M15 swings with strict inequalities, 4 per side, nearest first; 2-point de-duplication; same build order; source and formed time on every level.</td></tr>
+<tr><td>6</td><td>SQLite store and a localhost FastAPI read API publishing one snapshot per cycle.</td></tr>
+<tr><td>7</td><td>Streamlit and PySide6 dashboards reading that API: connection, account, symbol spec, live bid/ask/spread in points and price, per-TF data status, liquidity map table.</td></tr>
+<tr><td>8</td><td>Optional parity helper: a tiny read-only MQL5 script that writes M36.1's level list to CSV, so the Python map can be compared on the same terminal. It only reads data, and I will show it to you before you run it.</td></tr>
+</tbody></table></div>
+
+<h3>Acceptance tests</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>ID</th><th>Test</th><th>Pass condition</th><th>Where it runs</th></tr></thead>
+<tbody>
+<tr><td>U1</td><td>Swing detection on synthetic candles</td><td>Equal highs are not swings; a pivot needs 3 closed bars on each side; the forming bar is never used; at most 4 highs and 4 lows, nearest first.</td><td>Unit, any OS</td></tr>
+<tr><td>U2</td><td>Level de-duplication</td><td>Same-side level within 2 points of an earlier one is dropped; the earlier source wins.</td><td>Unit</td></tr>
+<tr><td>U3</td><td>PDH/PDL</td><td>Uses D1[1], never the forming D1 bar, including a Monday fixture.</td><td>Unit</td></tr>
+<tr><td>U4</td><td>Asian range</td><td>No levels before 06:00 server time; after 06:00, high/low of today's 00:00–05:59 bars; a bar at 06:00 excluded; invalid hours give no levels.</td><td>Unit</td></tr>
+<tr><td>U5</td><td>Config validation</td><td>Same rejections as <code>OnInit</code>; defaults equal the table in section 3.</td><td>Unit</td></tr>
+<tr><td>U6</td><td>Candle validation</td><td>Injected duplicates, gaps and bad bars are flagged with reasons.</td><td>Unit</td></tr>
+<tr><td>S1</td><td>No order path</td><td>Static check: no call to <code>order_send</code> or <code>order_check</code> anywhere in the Phase 1 package.</td><td>Unit</td></tr>
+<tr><td>I1</td><td>Exness demo connection</td><td>Connects, reports trade mode DEMO, resolves XAUUSDm and shows its spec.</td><td>Your Windows PC or VPS</td></tr>
+<tr><td>I2</td><td>Nine timeframes</td><td>M1…MN1 each return at least the bars M36.1 needs; last closed bar time matches the terminal.</td><td>Your Windows PC or VPS</td></tr>
+<tr><td>I3</td><td>Liquidity parity</td><td>Python levels equal M36.1's levels (price, side, source) on the same terminal at the same moment.</td><td>Your Windows PC or VPS</td></tr>
+<tr><td>I4</td><td>No orders sent</td><td>Account deal and order history unchanged after a 60-minute run.</td><td>Your Windows PC or VPS</td></tr>
+<tr><td>I5</td><td>Dashboards agree</td><td>Web and desktop show the same snapshot ID and values.</td><td>Your Windows PC or VPS</td></tr>
+</tbody></table></div>
+<p><strong>What I can and cannot verify.</strong> I can write and run the unit tests here. The MetaTrader5 package needs Windows and a running terminal, which I do not have in this environment, so I1–I5 must run on your machine or VPS. I will not report those as passed until you send the output, or until we run them together on your computer through a remote session.</p>
+
+<h2 id="decide">Decisions for you</h2>
+<div class="ask">
+<p><strong>Needed now, to start Phase 1:</strong></p>
+<ol>
+<li>Approve the Phase 1 scope and tests above.</li>
+<li>Where the code should live: a GitHub repository you create and connect (recommended, gives version history), or a downloadable package in this project's files.</li>
+</ol>
+<p><strong>Needed before Phase 2 (no rush):</strong></p>
+<ol start="3">
+<li>Confirm parity-first: port M36.1 exactly, then offer each fix as a switch. This follows your rule not to correct defects silently.</li>
+<li>For the critical defects D1–D6, tell me later which you want fixed after parity is proven. D2 (M1 capturing sweeps) and D3 (rejection latch) affect results most.</li>
+<li>Whether setups should survive restarts in the Python version (M36.1 loses them).</li>
+</ol>
+</div>
+
+<footer><p>All line numbers refer to the uploaded file as received (2,762 lines). Nothing here has been compiled, run or backtested; it is a reading of the source.</p></footer>
+</div></main>
+
+<script>
+{
+const rows=[["HTF alignment",0,10],["Liquidity",8,15],["Sweep",8,15],["Displacement",11,15],["Structure",12,15],["FVG",6,10],["Retracement",10,10],["Rejection",5,5],["Reward/risk",3,5]];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const host=document.getElementById('bars');
+if(host){host.innerHTML=rows.map(([n,lo,hi])=>`<div class="bar"><span>${esc(n)}</span><div class="track" title="${lo} to ${hi} of 15"><div class="fill" style="width:${hi/15*100}%"></div><div class="fillmin" style="width:${lo/15*100}%"></div></div><span style="text-align:right;white-space:nowrap">${lo}–${hi}</span></div>`).join('')+`<div class="bar"><strong>Total</strong><div></div><strong style="text-align:right">63–100</strong></div>`;}
+const b=document.getElementById('cp');
+if(b){b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(document.getElementById('tree').textContent);b.textContent='Copied';}catch(e){b.textContent='Copy failed';}setTimeout(()=>{b.textContent='Copy layout'},1800);});}
+}
+</script>
+</body>
+</html>

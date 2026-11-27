@@ -1,0 +1,206 @@
+"""PySide6 Windows desktop dashboard (Phase 1: read-only monitor).
+
+Run with:  xauusd-bot desktop
+Reads the same local API as the web dashboard, so both always show the same snapshot.
+"""
+
+from __future__ import annotations
+
+import sys
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QApplication,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from xauusd_bot.dashboard.client import (
+    STALE_AFTER_SECONDS,
+    ApiClient,
+    fmt_money,
+    fmt_price,
+    header_rows,
+    snapshot_age_seconds,
+)
+
+REFRESH_MS = 2000
+
+
+def _table(headers: list[str]) -> QTableWidget:
+    t = QTableWidget(0, len(headers))
+    t.setHorizontalHeaderLabels(headers)
+    t.verticalHeader().setVisible(False)
+    t.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+    t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+    t.horizontalHeader().setStretchLastSection(True)
+    return t
+
+
+def _fill(table: QTableWidget, rows: list[list[object]]) -> None:
+    table.setRowCount(len(rows))
+    for r, row in enumerate(rows):
+        for c, value in enumerate(row):
+            item = QTableWidgetItem("" if value is None else str(value))
+            table.setItem(r, c, item)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, client: ApiClient):
+        super().__init__()
+        self.client = client
+        self.setWindowTitle("XAUUSD bot - Phase 1 monitor")
+        self.resize(1200, 800)
+
+        root = QWidget()
+        layout = QVBoxLayout(root)
+
+        self.banner = QLabel("Phase 1: monitoring only. This build contains no order code and cannot trade.")
+        self.banner.setStyleSheet("background:#1d2bd8;color:white;padding:6px;font-weight:600")
+        layout.addWidget(self.banner)
+        self.alert = QLabel("")
+        self.alert.setStyleSheet("background:#b3261e;color:white;padding:6px;font-weight:600")
+        self.alert.hide()
+        layout.addWidget(self.alert)
+
+        prices = QHBoxLayout()
+        self.price_labels: dict[str, QLabel] = {}
+        big = QFont()
+        big.setPointSize(16)
+        for key in ("Bid", "Ask", "Spread (points)", "Equity", "Account"):
+            box = QGroupBox(key)
+            lab = QLabel("-")
+            lab.setFont(big)
+            lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            QVBoxLayout(box).addWidget(lab)
+            prices.addWidget(box)
+            self.price_labels[key] = lab
+        layout.addLayout(prices)
+
+        tabs = QTabWidget()
+        layout.addWidget(tabs, 1)
+
+        overview = QWidget()
+        grid = QGridLayout(overview)
+        self.header_table = _table(["Item", "Value"])
+        self.account_table = _table(["Item", "Value"])
+        grid.addWidget(QLabel("Connection and session"), 0, 0)
+        grid.addWidget(QLabel("Account"), 0, 1)
+        grid.addWidget(self.header_table, 1, 0)
+        grid.addWidget(self.account_table, 1, 1)
+        tabs.addTab(overview, "Overview")
+
+        self.tf_table = _table(["TF", "Ready", "Bars", "Status", "Last closed bar", "Close", "Gaps", "Validation"])
+        tabs.addTab(self.tf_table, "Timeframes")
+
+        self.liq_table = _table(["Name", "Side", "Price", "Source", "Formed (server)"])
+        self.liq_label = QLabel("")
+        liq = QWidget()
+        lv = QVBoxLayout(liq)
+        lv.addWidget(self.liq_label)
+        lv.addWidget(self.liq_table)
+        tabs.addTab(liq, "Liquidity map")
+
+        self.spec_table = _table(["Field", "Value"])
+        tabs.addTab(self.spec_table, "Symbol")
+
+        self.param_table = _table(["Parameter", "Value", "M36.1 default"])
+        tabs.addTab(self.param_table, "Parameters")
+
+        ev = QWidget()
+        evl = QVBoxLayout(ev)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search events")
+        evl.addWidget(self.search)
+        self.event_table = _table(["ID", "UTC", "Category", "Event", "Message"])
+        evl.addWidget(self.event_table)
+        tabs.addTab(ev, "Events")
+
+        self.setCentralWidget(root)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(REFRESH_MS)
+        self.refresh()
+
+    def refresh(self) -> None:
+        snap, err = self.client.snapshot()
+        if snap is None:
+            self.alert.setText(err)
+            self.alert.show()
+            return
+        alerts = []
+        if snap.get("data_source") == "SYNTHETIC":
+            alerts.append("SYNTHETIC DATA: generated prices, not a real market.")
+        age = snapshot_age_seconds(snap)
+        if age is not None and age > STALE_AFTER_SECONDS:
+            alerts.append(f"Snapshot is {age:.0f}s old: the engine may have stopped.")
+        tick = snap.get("tick") or {}
+        if tick and not tick.get("spread_within_m36_limit", True):
+            alerts.append(f"Spread {tick.get('spread_points')} points is above the M36.1 limit "
+                          f"of {tick.get('max_spread_points')}.")
+        self.alert.setText("  |  ".join(alerts))
+        self.alert.setVisible(bool(alerts))
+
+        digits = (snap.get("symbol_spec") or {}).get("digits", 2)
+        acct = snap.get("account") or {}
+        cur = acct.get("currency", "")
+        self.price_labels["Bid"].setText(fmt_price(tick.get("bid"), digits))
+        self.price_labels["Ask"].setText(fmt_price(tick.get("ask"), digits))
+        self.price_labels["Spread (points)"].setText(str(tick.get("spread_points", "-")))
+        self.price_labels["Equity"].setText(fmt_money(acct.get("equity"), cur))
+        self.price_labels["Account"].setText(str(acct.get("trade_mode_text", "-")))
+
+        _fill(self.header_table, [list(r) for r in header_rows(snap)])
+        _fill(self.account_table, [
+            ["Login", acct.get("login")],
+            ["Balance", fmt_money(acct.get("balance"), cur)],
+            ["Equity", fmt_money(acct.get("equity"), cur)],
+            ["Free margin", fmt_money(acct.get("margin_free"), cur)],
+            ["Floating P/L", fmt_money(acct.get("profit"), cur)],
+            ["Leverage", f"1:{acct.get('leverage', '-')}"],
+            ["Trading allowed (account / EA)", f"{acct.get('trade_allowed')} / {acct.get('trade_expert')}"],
+        ])
+        _fill(self.tf_table, [
+            [t["timeframe"], "OK" if t["ready"] else "--", t["bars_available"], t["status"],
+             t.get("last_closed_bar_text"), fmt_price(t.get("last_closed_close"), digits),
+             (t.get("validation") or {}).get("gap_count", "-"),
+             "; ".join(t.get("validation_issues") or []) or "OK"]
+            for t in snap.get("timeframes", [])
+        ])
+        liq = snap.get("liquidity") or {}
+        self.liq_label.setText(f"{liq.get('count', 0)} levels, built {liq.get('built_at_text', '-')} server time")
+        _fill(self.liq_table, [
+            [x["name"], x["side"], fmt_price(x["price"], digits), x["source"], x.get("formed_text")]
+            for x in liq.get("levels", [])
+        ])
+        _fill(self.spec_table, [[k, v] for k, v in (snap.get("symbol_spec") or {}).items()])
+        params = snap.get("parameters") or {}
+        changed = params.get("changed_from_m36_1") or {}
+        _fill(self.param_table, [
+            [k, v, changed[k]["m36_1"] if k in changed else "same"]
+            for k, v in (params.get("values") or {}).items()
+        ])
+        events = self.client.events(limit=200, search=self.search.text().strip() or None)
+        _fill(self.event_table, [[e["id"], e["created_utc"], e["category"], e["event"], e["message"]] for e in events])
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    win = MainWindow(ApiClient())
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
