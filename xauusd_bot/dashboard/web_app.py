@@ -11,10 +11,14 @@ import streamlit as st
 
 from xauusd_bot.dashboard.client import (
     ANALYSIS_COLUMNS,
+    NOT_READY_NOTE,
+    QUALITY_COLUMNS,
     SETUP_COLUMNS,
     STALE_AFTER_SECONDS,
     SWEEP_COLUMNS,
     analysis_rows,
+    quality_rows,
+    selection_text,
     setup_rows,
     sweep_rows,
     ApiClient,
@@ -120,6 +124,20 @@ def render() -> None:
              else "Symbol direction: no active conflict")
     st.dataframe(pd.DataFrame(setup_rows(snap), columns=SETUP_COLUMNS), hide_index=True, width="stretch")
 
+    st.subheader("Quality score and timeframe selection")
+    st.write(f"**{selection_text(snap)}**")
+    st.info(NOT_READY_NOTE)
+    qr = quality_rows(snap)
+    if qr:
+        st.dataframe(pd.DataFrame(qr, columns=QUALITY_COLUMNS), hide_index=True, width="stretch")
+    else:
+        st.write("No active candidate to score.")
+    audit = strat.get("quality_audit") or []
+    if audit:
+        with st.expander("Quality audit (last 6 score changes)"):
+            for line in audit:
+                st.text(line)
+
     st.subheader("Multi-timeframe analysis (last closed bar)")
     st.dataframe(pd.DataFrame(analysis_rows(snap), columns=ANALYSIS_COLUMNS), hide_index=True, width="stretch")
 
@@ -148,7 +166,7 @@ def render() -> None:
     st.subheader("Event log")
     f1, f2 = st.columns([1, 2])
     category = f1.selectbox("Category", ["", "SYSTEM", "CONFIG", "CONNECTION", "DATA", "LIQUIDITY", "SWEEP", "SETUP", "LIFECYCLE",
-                                         "OBSERVATION"])
+                                         "QUALITY", "OBSERVATION"])
     search = f2.text_input("Search")
     ev = client.events(limit=200, category=category or None, search=search or None)
     if ev:

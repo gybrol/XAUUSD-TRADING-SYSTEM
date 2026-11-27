@@ -92,8 +92,13 @@ def _t(ts: Any) -> str:
     return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
-SETUP_COLUMNS = ["TF", "Direction", "Phase", "Setup ID", "Source", "Liquidity", "Sweep high / low", "Age",
-                 "Displacement", "Structure", "FVG", "FVG age", "Rejection", "Next / blocking reason"]
+SETUP_COLUMNS = ["TF", "Direction", "Score", "Phase", "Setup ID", "Source", "Liquidity", "Sweep high / low", "Age",
+                 "Displacement", "Structure", "FVG", "FVG age", "Rejection", "Next / blocking reason", "Detail"]
+QUALITY_COLUMNS = ["TF", "Direction", "HTF /10", "Liquidity /15", "Sweep /15", "Displacement /15",
+                   "Structure /15", "FVG /10", "Retest /10", "Rejection /5", "Reward/risk /5", "Raw", "Final",
+                   "Forced to 0 because"]
+NOT_READY_NOTE = ("No setup can become READY in this build: the reward/risk check belongs to the Phase 4 risk "
+                  "engine, so every risk preview is invalid. Scores are shown for validation only.")
 SWEEP_COLUMNS = ["Event ID", "TF", "Direction", "Level", "Level price", "Candle (server)", "High", "Low", "Close",
                  "Active"]
 ANALYSIS_COLUMNS = ["TF", "Last-bar structure", "Displacement", "FVG (info)", "OTE (info)", "Pivot break"]
@@ -105,22 +110,51 @@ def setup_rows(snap: dict[str, Any]) -> list[list[Any]]:
     rows = []
     for c in (snap.get("strategy") or {}).get("candidates", []):
         if not c.get("active"):
-            rows.append([c["timeframe"], "-", f"NO ACTIVE SETUP | {c['phase']}"] + ["-"] * 10 +
-                        [c.get("risk_reason", "")])
+            rows.append([c["timeframe"], "-", "-", f"NO ACTIVE SETUP | {c['phase']}"] + ["-"] * 10 +
+                        [c.get("risk_reason", ""), "-"])
             continue
+        q = c.get("quality") or {}
         fvg = "-"
         if c.get("fvg_time"):
             fvg = f"{fmt_price(c['fvg_lower'], digits)} - {fmt_price(c['fvg_upper'], digits)}"
         rows.append([
-            c["timeframe"], c["direction"], c["phase"], c["setup_id"], c["source_level"],
+            c["timeframe"], c["direction"], score_text(snap, q), c["phase"], c["setup_id"], c["source_level"],
             fmt_price(c["liquidity_price"], digits),
             f"{fmt_price(c['sweep_high'], digits)} / {fmt_price(c['sweep_low'], digits)}",
             f"{c['age_bars']}/{c['expiry_bars']}",
             _t(c["displacement_time"]), _t(c["structure_time"]), fvg,
             "-" if c.get("fvg_age_bars") is None else c["fvg_age_bars"],
-            _t(c["rejection_time"]), f"NEXT: {c['next_step']}",
+            _t(c["rejection_time"]), c.get("next_step", "-"), c.get("diagnostic", "-"),
         ])
     return rows
+
+
+def score_text(snap: dict[str, Any], q: dict[str, Any]) -> str:
+    if not q:
+        return "-"
+    minimum = (snap.get("strategy") or {}).get("minimum_quality_score", 70)
+    text = f"{q['final']}/100 (min {minimum})"
+    if q.get("zero_reason"):
+        text += f", raw {q['raw_total']}"
+    return text
+
+
+def quality_rows(snap: dict[str, Any]) -> list[list[Any]]:
+    """Score breakdown of every active candidate (CalculateSetupQuality)."""
+    rows = []
+    for c in (snap.get("strategy") or {}).get("candidates", []):
+        q = c.get("quality")
+        if not c.get("active") or not q:
+            continue
+        rows.append([c["timeframe"], c["direction"], q["htf"], q["liquidity"], q["sweep"], q["displacement"],
+                     q["structure"], q["fvg"], q["retracement"], q["rejection"], q["reward_risk"], q["raw_total"],
+                     q["final"], q.get("zero_reason") or "-"])
+    return rows
+
+
+def selection_text(snap: dict[str, Any]) -> str:
+    sel = (snap.get("strategy") or {}).get("selection") or {}
+    return f"SELECTOR: {sel.get('reason', '-')}"
 
 
 def sweep_rows(snap: dict[str, Any]) -> list[list[Any]]:

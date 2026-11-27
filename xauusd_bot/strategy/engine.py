@@ -2,9 +2,11 @@
 
 Per cycle, in the EA's order:
   DetectSweeps -> ExpireSweeps -> AnalyzeAllTimeframes -> UpdateSetupCandidates
+  -> UpdateRiskPreviews (Phase 3: first lines only, see lifecycle.risk_preview_until_phase4)
+  -> SelectBestQualityTimeframe (quality score, ranking, audit)
 
 (Scanning and the liquidity map are run by the caller just before, as in the EA.)
-Risk previews, quality scoring, selection and execution follow in later phases.
+The full risk engine and execution follow in Phase 4.
 
 Pure Python: no MetaTrader5 import, no order code. The same object runs live and,
 later, in historical replay.
@@ -15,27 +17,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..config.trading_parameters import M36Parameters
-from ..core.models import ALL_TIMEFRAMES, LiquidityLevel, Timeframe
+from ..core.models import ALL_TIMEFRAMES, LiquidityLevel, TickSnapshot, Timeframe
 from .analysis import TFAnalysis, analyze_one_timeframe, htf_directional_priority, htf_priority_text
-from .lifecycle import ENTRY_TIMEFRAMES, RiskPreview, update_setup_candidates
+from .diagnostics import next_step_text, quality_breakdown, setup_diagnostic
+from .lifecycle import ENTRY_TIMEFRAMES, RiskPreview, risk_preview_until_phase4, update_setup_candidates
 from .logbook import LogBook, Sink
 from .market_view import MarketView
+from .quality import QualityAudit, QualityContext, Selection, select_best_quality_timeframe
 from .sweeps import SweepBook
 
 ANALYSED_TIMEFRAMES = tuple(tf for tf in ALL_TIMEFRAMES if tf not in (Timeframe.D1, Timeframe.W1, Timeframe.MN1))
-
-
-def next_step(a: TFAnalysis) -> str:
-    """The 'NEXT:' text of QualityBreakdown (2423-2438), limited to the Phase 2 stages."""
-    if a.candidate_displacement_time == 0:
-        return f"{'BEARISH' if a.candidate_bearish else 'BULLISH'} DISPLACEMENT ON CLOSED CANDLE"
-    if a.candidate_structure_time == 0:
-        return "CLOSED-CANDLE STRUCTURE BREAK"
-    if a.candidate_fvg_time == 0:
-        return "VALID POST-STRUCTURE FVG"
-    if a.candidate_rejection_time == 0:
-        return "FVG RETRACEMENT AND REJECTION"
-    return "RISK / STOP / TARGET VALIDATION (Phase 4)"
 
 
 class M36Strategy:
@@ -48,6 +39,10 @@ class M36Strategy:
         self.analysis: dict[Timeframe, TFAnalysis] = {tf: TFAnalysis() for tf in ALL_TIMEFRAMES}
         self.risk: dict[Timeframe, RiskPreview] = {tf: RiskPreview() for tf in ALL_TIMEFRAMES}
         self.sweeps = SweepBook(params, point)
+        self.audit = QualityAudit(self._audit_to_sink if sink else None)
+        self._sink = sink
+        self.selection = Selection()
+        self.market: MarketView | None = None
 
     def step(self, market: MarketView, levels: list[LiquidityLevel], tf_ready: dict[Timeframe, bool],
              server_now: int) -> None:
@@ -59,13 +54,25 @@ class M36Strategy:
         for tf in ANALYSED_TIMEFRAMES:
             analyze_one_timeframe(self.analysis[tf], market.rates(tf, need), p, self.point, tf.value, self.book)
         update_setup_candidates(self.analysis, self.risk, self.sweeps.sweeps, market, p, self.point, self.book)
+        for tf in ENTRY_TIMEFRAMES:  # UpdateRiskPreviews (2035-2050)
+            risk_preview_until_phase4(self.analysis[tf], self.risk[tf])
+        self.market = market
+        self.selection = select_best_quality_timeframe(self.context(market), self.audit)
+
+    def _audit_to_sink(self, tf: Timeframe, line: str) -> None:
+        self._sink("QUALITY", "QUALITY_SCORE", f"QUALITY | {line}", {"timeframe": tf.value})
+
+    def context(self, market: MarketView) -> QualityContext:
+        return QualityContext(self.params, self.analysis, self.risk, self.sweeps.sweeps, market)
 
     # ------------------------------------------------------------------
     def htf_bias(self) -> int:
         return htf_directional_priority(self.analysis, self.params)
 
-    def snapshot(self, market: MarketView | None = None) -> dict:
+    def snapshot(self, market: MarketView | None = None, tick: TickSnapshot | None = None) -> dict:
         bias = self.htf_bias()
+        market = market or self.market
+        ctx = self.context(market) if market is not None else None
         candidates = []
         for tf in ENTRY_TIMEFRAMES:
             a = self.analysis[tf]
@@ -98,8 +105,16 @@ class M36Strategy:
                     "fvg_lower": a.candidate_fvg_lower,
                     "fvg_age_bars": fvg_age,
                     "rejection_time": a.candidate_rejection_time,
-                    "next_step": next_step(a),
                 }
+                if ctx is not None:
+                    b = self.selection.scores.get(tf)
+                    if b is not None:
+                        row |= {
+                            "quality": b.to_dict(),
+                            "quality_text": quality_breakdown(ctx, tf, b),
+                            "next_step": next_step_text(ctx, tf, b.final),
+                        }
+                    row["diagnostic"] = setup_diagnostic(ctx, tf, tick, self.point, self.digits)
             candidates.append(row)
         return {
             "htf_priority": {"bias": bias, "text": htf_priority_text(bias)},
@@ -111,6 +126,9 @@ class M36Strategy:
             ],
             "candidates": candidates,
             "symbol_conflict": len({c["direction"] for c in candidates if c["active"]}) > 1,
+            "selection": self.selection.to_dict(),
+            "minimum_quality_score": self.params.minimum_quality_score,
+            "quality_audit": list(self.audit.lines),
             "sweeps": [s.to_dict() for s in self.sweeps.sweeps],
             "setup_history": list(self.book.setup_history),
             "lifecycle_history": list(self.book.lifecycle_history),

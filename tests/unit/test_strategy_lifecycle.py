@@ -125,7 +125,9 @@ def test_setup_expires_after_20_bars_from_sweep():
     sc.step()
     a = sc.a()
     assert not a.candidate_active and a.setup_phase == "EXPIRED - SWEEP TOO OLD"
-    assert sc.strategy.risk[M5].reason == "SETUP EXPIRED"
+    # The lifecycle writes "SETUP EXPIRED", but UpdateRiskPreviews runs later in the same
+    # cycle and resets it to "SETUP NOT READY" (lines 1708-1709), exactly as in the EA.
+    assert sc.strategy.risk[M5].reason == "SETUP NOT READY"
     assert sc.lifecycle() == ["EXPIRED"]
     assert sc.messages(f"SETUP_ID=SETUP_PDH_PERIOD_M5_{sweep_t} | Setup expired on M5 after 21 bars")
 

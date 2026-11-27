@@ -2,10 +2,11 @@
 
 Python migration of the **M36.1** MQL5 liquidity-sweep Expert Advisor for MetaTrader 5 (Exness, `XAUUSDm`).
 
-> **Current version: 0.2.0, Phase 2 (strategy migration).** This build only *monitors*: it connects to MT5, reads
-> all nine timeframes, builds the M36.1 liquidity map, detects sweeps and runs the M36.1 setup lifecycle
-> (displacement, structure, FVG, retracement, rejection) in **parity mode**, defects included, and shows all of it
-> on a web and a desktop dashboard. **It contains no order code and cannot trade.** A unit test (`tests/unit/test_no_order_code.py`)
+> **Current version: 0.3.0, Phase 3 (entry and quality engine).** This build only *monitors*: it connects to MT5,
+> reads all nine timeframes, builds the M36.1 liquidity map, detects sweeps, runs the M36.1 setup lifecycle
+> (displacement, structure, FVG, retracement, rejection), scores every candidate out of 100, ranks the timeframes
+> and explains what each setup is waiting for, in **parity mode**, defects included, and shows all of it on a web
+> and a desktop dashboard. **It contains no order code and cannot trade.** A unit test (`tests/unit/test_no_order_code.py`)
 > fails the build if order functions appear in the package.
 
 The source analysis that this work follows is in [`docs/M36_1_analysis.html`](docs/M36_1_analysis.html).
@@ -44,7 +45,23 @@ example D1/W1 never voting in HTF priority, fast sweeps captured by M1, no FVG c
 invalidated setups being recreated while their sweep is still active. `tests/unit/test_m36_defects_pinned.py`
 pins each one. Fixes will come as separate switches, each approved by you, off by default.
 
-Not yet included (later phases): quality scoring, timeframe selection, risk engine, exposure checks, orders.
+### Phase 3 additions (entry and quality engine, parity mode)
+
+| Area | Module | M36.1 source |
+|---|---|---|
+| Quality score out of 100: HTF 10, liquidity 15, sweep 15, displacement 15, structure 15, FVG 10, retest 10, rejection 5, reward/risk 5 | `strategy/quality.py` | 2196-2404 |
+| M1 needs a same-direction M5/M15 parent with structure; an opposite active setup forces 0 | `strategy/quality.py` | 1493-1512, 2221-2235 |
+| Timeframe ranking (M5 35 > M15 32 > M30 25 > M1 10 on ties), best developing and READY candidate, 70 minimum | `strategy/quality.py` | 2452-2507 |
+| Quality audit (last 6 score changes) | `strategy/quality.py` | 194-211 |
+| Score breakdown, NEXT step and DETAIL diagnostics | `strategy/diagnostics.py` | 2406-2450, 2509-2602 |
+| Dashboards: score column, Quality section/tab, selector line, audit, `QUALITY` event category | `dashboard/` | - |
+
+**No setup can become READY in this build.** In M36.1 a READY setup needs a valid risk preview (stop, target,
+volume, reward/risk, daily guard), which is the Phase 4 risk engine. Until then every risk preview is invalid, the
+reward/risk category scores 0, and a fully confirmed setup shows
+`RISK ENGINE NOT YET MIGRATED (PHASE 4) - NO TRADE POSSIBLE`. Scores are for validation against the EA only.
+
+Not yet included (later phases): risk engine, exposure checks, manual approval, orders.
 
 ## Requirements
 

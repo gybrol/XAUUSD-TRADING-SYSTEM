@@ -42,13 +42,38 @@ PHASE_REJECTION_CONFIRMED = "REJECTION CONFIRMED - WAIT RISK ENGINE"
 
 @dataclass(slots=True)
 class RiskPreview:
-    """Subset of RiskPreview (94-105) touched by the lifecycle. Filled in Phase 4."""
+    """RiskPreview struct (94-105). Calculated by the Phase 4 risk engine."""
 
     valid: bool = False
     reason: str = "NO CONFIRMED SETUP"
+    entry: float = 0.0
+    stop_loss: float = 0.0
+    take_profit: float = 0.0
+    volume: float = 0.0
+    risk_money: float = 0.0
+    reward_risk: float = 0.0
+    spread_points: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+RISK_ENGINE_PENDING = "RISK ENGINE NOT YET MIGRATED (PHASE 4) - NO TRADE POSSIBLE"
+
+
+def risk_preview_until_phase4(a: TFAnalysis, rp: RiskPreview) -> None:
+    """First lines of CalculateRiskPreview (1708-1715); the rest arrives in Phase 4.
+
+    Keeps the EA's "SETUP NOT READY" reason for unfinished setups and states plainly
+    why a fully confirmed setup cannot become READY yet.
+    """
+    rp.valid = False
+    rp.reason = "SETUP NOT READY"
+    rp.entry = rp.stop_loss = rp.take_profit = rp.volume = rp.risk_money = rp.reward_risk = 0.0
+    rp.spread_points = 0
+    if not a.candidate_active or a.setup_phase != PHASE_REJECTION_CONFIRMED:
+        return
+    rp.reason = RISK_ENGINE_PENDING
 
 
 def body_or_minimum(c, point: float) -> float:
