@@ -1,14 +1,16 @@
-"""Phase 1 engine: the single process that talks to MT5.
+"""Engine: the single process that talks to MT5.
 
-Cycle (every ``timer_seconds``, as M36.1 OnTimer lines 368-385, Phase 1 subset):
+Cycle (every ``timer_seconds``, as M36.1 OnTimer lines 368-385, up to UpdateSetupCandidates):
   1. Ensure the MT5 connection (reconnect with backoff).
   2. Scan all nine timeframes (ScanAllTimeframes).
   3. Rebuild the liquidity map when 5 s of server time have passed (line 372).
-  4. Read tick, symbol spec, account and terminal state.
-  5. Publish one snapshot to SQLite for the API and both dashboards.
+  4. Run the M36.1 strategy core (Phase 2): sweeps, analysis, setup lifecycle.
+  5. Read tick, symbol spec, account and terminal state.
+  6. Publish one snapshot to SQLite for the API and both dashboards.
 
-There is no strategy state machine, risk engine or execution in Phase 1. This
-module, like the rest of the package, contains no order functions.
+All timeframes are fetched once per cycle into a MarketView, so every step of a
+cycle sees the same bars. There is no risk engine or execution yet. This module,
+like the rest of the package, contains no order functions.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from .. import PHASE, REFERENCE_EA, __version__
@@ -26,7 +29,9 @@ from ..core.models import LiquidityLevel, SymbolSpec, TickSnapshot, Timeframe
 from ..database.repository import Repository, utc_now_iso
 from ..market.provider import MarketDataProvider
 from ..market.scanner import TimeframeScanner
+from ..strategy.engine import M36Strategy
 from ..strategy.liquidity import build_liquidity_map, diff_levels
+from ..strategy.market_view import MarketView, load_count
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +45,7 @@ class Engine:
         provider: MarketDataProvider,
         repo: Repository,
         parameters_source: str = "m36_1_parity",
+        data_dir: Path = Path("data"),
     ):
         self.params = params
         self.provider = provider
@@ -55,6 +61,9 @@ class Engine:
         self._was_connected: bool | None = None
         self._last_validation: dict[str, list[str]] = {}
         self._started = False
+        self.data_dir = data_dir
+        self.strategy: M36Strategy | None = None
+        self.market: MarketView | None = None
 
     # ------------------------------------------------------------------
     def start(self) -> None:
@@ -96,15 +105,16 @@ class Engine:
             self._publish(snapshot)
             return snapshot
 
-        # 2. nine-timeframe scan
-        new_bars = self.scanner.scan_all(self.provider.rates)
+        # 2. nine-timeframe scan, from one consistent fetch per timeframe
+        market = MarketView.load(self.provider.rates, load_count(self.params))
+        self.market = market
+        new_bars = self.scanner.scan_all(market.rates)
         for tf, t in new_bars:
             # M36.1 line 424 wording
             self.events.event("DATA", "NEW_CLOSED_BAR", f"New {tf.value} closed candle at {format_server(t)[:16]}",
                               server_time=t)
         self._log_validation_changes()
 
-        # 4. tick / spec / account
         tick = self.provider.tick()
         spec = self.provider.symbol_spec()
         tick_is_new = bool(tick and tick.time_msc != self._last_tick_msc)
@@ -117,14 +127,31 @@ class Engine:
 
         # 3. liquidity map (OnInit builds immediately; then every 5 s of server time)
         if spec and (self.last_level_build == 0 or server_now - self.last_level_build >= LEVEL_REBUILD_SECONDS):
-            self._rebuild_levels(server_now, spec)
+            self._rebuild_levels(market, server_now, spec)
+
+        # 4. strategy core: DetectSweeps, ExpireSweeps, AnalyzeAllTimeframes, UpdateSetupCandidates
+        if spec:
+            if self.strategy is None:
+                self.strategy = M36Strategy(
+                    self.params, self.provider.symbol, spec.point, spec.digits, self._strategy_sink,
+                    self.data_dir / f"XLS_M36_{self.provider.symbol}_lifecycle.csv",
+                )
+            self.strategy.step(market, self.levels,
+                               {tf: st.ready for tf, st in self.scanner.status.items()}, server_now)
 
         snapshot.update(self._market_part(tick, spec, server_now))
+        if self.strategy is not None:
+            snapshot["strategy"] = self.strategy.snapshot(market)
         self._publish(snapshot)
         return snapshot
 
-    def _rebuild_levels(self, server_now: int, spec: SymbolSpec) -> None:
-        new = build_liquidity_map(self.params, self.provider.rates, server_now, spec.point, spec.digits)
+    def _strategy_sink(self, category: str, event: str, message: str, detail: Any) -> None:
+        level = logging.INFO
+        self.events.event(category, event, message, detail, server_time=self.strategy.book.now
+                          if self.strategy else None, level=level)
+
+    def _rebuild_levels(self, market: MarketView, server_now: int, spec: SymbolSpec) -> None:
+        new = build_liquidity_map(self.params, market.rates, server_now, spec.point, spec.digits)
         added, removed = diff_levels(self.levels, new)
         if added or removed:
             self.events.event(

@@ -80,7 +80,64 @@ def header_rows(snap: dict[str, Any]) -> list[tuple[str, str]]:
         ("Account type", str(acct.get("trade_mode_text", "-"))),
         ("Broker server", str(acct.get("server", "-"))),
         ("Symbol", str(snap.get("symbol"))),
-        ("Trading mode", "MONITOR ONLY (no order code in Phase 1)"),
+        ("Trading mode", "MONITOR ONLY (no order code in this build)"),
         ("Server time", f"{snap.get('server_time_text', '-')} ({off.get('text', 'offset unknown')})"),
         ("Snapshot", f"#{snap.get('snapshot_id')} at {snap.get('created_utc')} UTC"),
     ]
+
+
+def _t(ts: Any) -> str:
+    if not ts:
+        return "-"
+    return datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
+SETUP_COLUMNS = ["TF", "Direction", "Phase", "Setup ID", "Source", "Liquidity", "Sweep high / low", "Age",
+                 "Displacement", "Structure", "FVG", "FVG age", "Rejection", "Next / blocking reason"]
+SWEEP_COLUMNS = ["Event ID", "TF", "Direction", "Level", "Level price", "Candle (server)", "High", "Low", "Close",
+                 "Active"]
+ANALYSIS_COLUMNS = ["TF", "Last-bar structure", "Displacement", "FVG (info)", "OTE (info)", "Pivot break"]
+
+
+def setup_rows(snap: dict[str, Any]) -> list[list[Any]]:
+    """Setup lifecycle rows (M1, M5, M15, M30), shared by both dashboards."""
+    digits = (snap.get("symbol_spec") or {}).get("digits", 2)
+    rows = []
+    for c in (snap.get("strategy") or {}).get("candidates", []):
+        if not c.get("active"):
+            rows.append([c["timeframe"], "-", f"NO ACTIVE SETUP | {c['phase']}"] + ["-"] * 10 +
+                        [c.get("risk_reason", "")])
+            continue
+        fvg = "-"
+        if c.get("fvg_time"):
+            fvg = f"{fmt_price(c['fvg_lower'], digits)} - {fmt_price(c['fvg_upper'], digits)}"
+        rows.append([
+            c["timeframe"], c["direction"], c["phase"], c["setup_id"], c["source_level"],
+            fmt_price(c["liquidity_price"], digits),
+            f"{fmt_price(c['sweep_high'], digits)} / {fmt_price(c['sweep_low'], digits)}",
+            f"{c['age_bars']}/{c['expiry_bars']}",
+            _t(c["displacement_time"]), _t(c["structure_time"]), fvg,
+            "-" if c.get("fvg_age_bars") is None else c["fvg_age_bars"],
+            _t(c["rejection_time"]), f"NEXT: {c['next_step']}",
+        ])
+    return rows
+
+
+def sweep_rows(snap: dict[str, Any]) -> list[list[Any]]:
+    digits = (snap.get("symbol_spec") or {}).get("digits", 2)
+    sweeps = sorted((snap.get("strategy") or {}).get("sweeps", []), key=lambda s: s["candle_time"], reverse=True)
+    return [[s["event_id"], s["timeframe"], s["direction"], s["level_name"], fmt_price(s["level_price"], digits),
+             _t(s["candle_time"]), fmt_price(s["candle_high"], digits), fmt_price(s["candle_low"], digits),
+             fmt_price(s["candle_close"], digits), "YES" if s["active"] else "no"] for s in sweeps]
+
+
+def analysis_rows(snap: dict[str, Any]) -> list[list[Any]]:
+    digits = (snap.get("symbol_spec") or {}).get("digits", 2)
+    out = []
+    for a in (snap.get("strategy") or {}).get("timeframe_analysis", []):
+        fvg = a["fvg"] if a["fvg"] == "NONE" else \
+            f"{a['fvg']} {fmt_price(a['fvg_lower'], digits)}-{fmt_price(a['fvg_upper'], digits)}"
+        ote = a["ote"] if a["ote"] == "UNAVAILABLE" else \
+            f"{a['ote']} {fmt_price(a['ote_lower'], digits)}-{fmt_price(a['ote_upper'], digits)}"
+        out.append([a["timeframe"], a["structure"], a["displacement"], fvg, ote, a["choch"]])
+    return out

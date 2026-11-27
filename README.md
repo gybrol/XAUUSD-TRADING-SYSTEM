@@ -2,9 +2,10 @@
 
 Python migration of the **M36.1** MQL5 liquidity-sweep Expert Advisor for MetaTrader 5 (Exness, `XAUUSDm`).
 
-> **Current version: 0.1.0, Phase 1 (MT5 foundation).** This build only *monitors*: it connects to MT5, reads
-> all nine timeframes, validates candles, builds the M36.1 liquidity map and shows it on a web and a desktop
-> dashboard. **It contains no order code and cannot trade.** A unit test (`tests/unit/test_no_order_code.py`)
+> **Current version: 0.2.0, Phase 2 (strategy migration).** This build only *monitors*: it connects to MT5, reads
+> all nine timeframes, builds the M36.1 liquidity map, detects sweeps and runs the M36.1 setup lifecycle
+> (displacement, structure, FVG, retracement, rejection) in **parity mode**, defects included, and shows all of it
+> on a web and a desktop dashboard. **It contains no order code and cannot trade.** A unit test (`tests/unit/test_no_order_code.py`)
 > fails the build if order functions appear in the package.
 
 The source analysis that this work follows is in [`docs/M36_1_analysis.html`](docs/M36_1_analysis.html).
@@ -24,7 +25,26 @@ The source analysis that this work follows is in [`docs/M36_1_analysis.html`](do
 | Dashboards | `xauusd_bot/dashboard/web_app.py` (Streamlit), `desktop_app.py` (PySide6) | Connection, account, prices and spread, nine-TF status, liquidity map, symbol spec, parameters, searchable event log. |
 | Parity helper | `tools/mql5/M36_LevelDump.mq5`, `tools/compare_levels.py` | Dumps the EA's own liquidity map and compares it with Python's. |
 
-Not in Phase 1 (by design): sweeps, displacement, structure, FVG, setups, scoring, risk, exposure checks, orders.
+### Phase 2 additions (M36.1 strategy core, parity mode)
+
+| Area | Module | M36.1 source |
+|---|---|---|
+| One consistent fetch per cycle, `CopyRates`/`iBarShift` equivalents | `strategy/market_view.py` | - |
+| ATR, last-bar displacement/structure, informational FVG and OTE, pivot break (CHoCH text), HTF priority | `strategy/analysis.py` | 723-990, 1406-1434 |
+| Sweep detection, cross-timeframe duplicate suppression, 16-event ring, expiry | `strategy/sweeps.py` | 596-720 |
+| Setup lifecycle: post-sweep displacement, post-displacement structure, post-structure FVG, retracement, rejection, expiry, invalidation, supersede | `strategy/lifecycle.py` | 992-1375 |
+| LogEvent / RecordLifecycle wording, setup and lifecycle history, lifecycle CSV | `strategy/logbook.py` | 228-269 |
+| Strategy step in the EA's order | `strategy/engine.py` | 368-385 |
+
+The lifecycle CSV is written to `data/XLS_M36_<symbol>_lifecycle.csv` with M36.1's columns, so it can be compared
+with the EA's file in MT5's Common Files folder.
+
+**Parity mode reproduces M36.1's known defects on purpose** (see `docs/M36_1_analysis.html`, section 5), for
+example D1/W1 never voting in HTF priority, fast sweeps captured by M1, no FVG checks after rejection, and
+invalidated setups being recreated while their sweep is still active. `tests/unit/test_m36_defects_pinned.py`
+pins each one. Fixes will come as separate switches, each approved by you, off by default.
+
+Not yet included (later phases): quality scoring, timeframe selection, risk engine, exposure checks, orders.
 
 ## Requirements
 

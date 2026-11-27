@@ -1,4 +1,4 @@
-"""PySide6 Windows desktop dashboard (Phase 1: read-only monitor).
+"""PySide6 Windows desktop dashboard (read-only monitor).
 
 Run with:  xauusd-bot desktop
 Reads the same local API as the web dashboard, so both always show the same snapshot.
@@ -27,7 +27,13 @@ from PySide6.QtWidgets import (
 )
 
 from xauusd_bot.dashboard.client import (
+    ANALYSIS_COLUMNS,
+    SETUP_COLUMNS,
     STALE_AFTER_SECONDS,
+    SWEEP_COLUMNS,
+    analysis_rows,
+    setup_rows,
+    sweep_rows,
     ApiClient,
     fmt_money,
     fmt_price,
@@ -60,13 +66,14 @@ class MainWindow(QMainWindow):
     def __init__(self, client: ApiClient):
         super().__init__()
         self.client = client
-        self.setWindowTitle("XAUUSD bot - Phase 1 monitor")
+        self.setWindowTitle("XAUUSD bot - monitor (M36.1 parity)")
         self.resize(1200, 800)
 
         root = QWidget()
         layout = QVBoxLayout(root)
 
-        self.banner = QLabel("Phase 1: monitoring only. This build contains no order code and cannot trade.")
+        self.banner = QLabel("Monitoring only: this build contains no order code and cannot trade. "
+                             "Strategy runs in M36.1 parity mode, known defects included.")
         self.banner.setStyleSheet("background:#1d2bd8;color:white;padding:6px;font-weight:600")
         layout.addWidget(self.banner)
         self.alert = QLabel("")
@@ -100,6 +107,20 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.header_table, 1, 0)
         grid.addWidget(self.account_table, 1, 1)
         tabs.addTab(overview, "Overview")
+
+        setups = QWidget()
+        sl = QVBoxLayout(setups)
+        self.htf_label = QLabel("")
+        sl.addWidget(self.htf_label)
+        self.setup_table = _table(SETUP_COLUMNS)
+        sl.addWidget(self.setup_table)
+        sl.addWidget(QLabel("Multi-timeframe analysis (last closed bar)"))
+        self.analysis_table = _table(ANALYSIS_COLUMNS)
+        sl.addWidget(self.analysis_table)
+        tabs.addTab(setups, "Setups")
+
+        self.sweep_table = _table(SWEEP_COLUMNS)
+        tabs.addTab(self.sweep_table, "Sweeps")
 
         self.tf_table = _table(["TF", "Ready", "Bars", "Status", "Last closed bar", "Close", "Gaps", "Validation"])
         tabs.addTab(self.tf_table, "Timeframes")
@@ -171,6 +192,13 @@ class MainWindow(QMainWindow):
             ["Leverage", f"1:{acct.get('leverage', '-')}"],
             ["Trading allowed (account / EA)", f"{acct.get('trade_allowed')} / {acct.get('trade_expert')}"],
         ])
+        strat = snap.get("strategy") or {}
+        conflict = "SYMBOL CONFLICT: BOTH DIRECTIONS ACTIVE" if strat.get("symbol_conflict") else "no direction conflict"
+        self.htf_label.setText(f"{(strat.get('htf_priority') or {}).get('text', 'HTF PRIORITY: -')} "
+                               f"(D1/W1 never contribute in M36.1)  |  {conflict}")
+        _fill(self.setup_table, setup_rows(snap))
+        _fill(self.analysis_table, analysis_rows(snap))
+        _fill(self.sweep_table, sweep_rows(snap))
         _fill(self.tf_table, [
             [t["timeframe"], "OK" if t["ready"] else "--", t["bars_available"], t["status"],
              t.get("last_closed_bar_text"), fmt_price(t.get("last_closed_close"), digits),
