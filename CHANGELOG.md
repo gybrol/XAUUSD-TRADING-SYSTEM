@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.0 - Phase 2: strategy migration (parity mode, no trading)
+
+Added
+* `strategy/market_view.py`: one fetch per timeframe per cycle; `CopyRates` and `iBarShift` equivalents.
+* `strategy/analysis.py`: ATR (simple mean of true range), AnalyzeOneTimeframe, CalculateOTE,
+  FindLatestConfirmedSwing, UpdateConfirmedStructure, GetHTFDirectionalPriority.
+* `strategy/sweeps.py`: DetectSweeps, RegisterSweep (duplicate suppression, 16-event ring), ExpireSweeps.
+* `strategy/lifecycle.py`: UpdateSetupCandidates with FindPostSweepDisplacement and FindPostDisplacementStructure,
+  identical phase strings.
+* `strategy/logbook.py`: M36.1 log wording, setup/lifecycle histories, lifecycle CSV with M36.1 columns.
+* `strategy/engine.py`: strategy step in the EA's order; wired into the engine after the liquidity map.
+* Dashboards: setup lifecycle table, multi-timeframe analysis, sweeps, HTF priority and direction-conflict flag.
+* 36 new unit tests (100 in total), including `test_m36_defects_pinned.py`.
+
+Known differences from the EA (by construction, not strategy changes)
+* All lookups in a cycle use the same bars; the EA re-copies rates several times per cycle.
+* `iBarShift` searches the bars loaded this cycle (500 by default). A time older than that returns a shift beyond
+  every expiry limit, so the outcome matches; only the shift printed in an expiry message can differ.
+* Chart drawing (FVG rectangles, OTE lines) is replaced by the dashboards.
+
+
 ## 0.1.0 - Phase 1: MT5 foundation (no trading)
 
 Added

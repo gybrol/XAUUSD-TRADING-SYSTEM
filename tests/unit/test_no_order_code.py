@@ -26,5 +26,9 @@ def test_snapshot_declares_no_order_code():
     from xauusd_bot.config.trading_parameters import M36Parameters
     from xauusd_bot.market.synthetic import SyntheticProvider
 
-    snap = Engine(M36Parameters(), SyntheticProvider(), Repository(":memory:")).cycle()
+    import tempfile
+    from pathlib import Path
+
+    snap = Engine(M36Parameters(), SyntheticProvider(), Repository(":memory:"),
+                  data_dir=Path(tempfile.mkdtemp())).cycle()
     assert snap["trading"] == {"order_code_present": False, "mode": "MONITOR ONLY"}

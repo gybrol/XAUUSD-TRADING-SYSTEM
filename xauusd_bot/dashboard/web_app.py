@@ -1,4 +1,4 @@
-"""Streamlit web dashboard (Phase 1: read-only monitor).
+"""Streamlit web dashboard (read-only monitor).
 
 Run with:  xauusd-bot web      (or: streamlit run xauusd_bot/dashboard/web_app.py)
 It reads the engine's local API; it never talks to MT5 itself.
@@ -10,7 +10,13 @@ import pandas as pd
 import streamlit as st
 
 from xauusd_bot.dashboard.client import (
+    ANALYSIS_COLUMNS,
+    SETUP_COLUMNS,
     STALE_AFTER_SECONDS,
+    SWEEP_COLUMNS,
+    analysis_rows,
+    setup_rows,
+    sweep_rows,
     ApiClient,
     fmt_money,
     fmt_price,
@@ -33,7 +39,8 @@ def render() -> None:
         st.warning("SYNTHETIC DATA: generated prices for testing the dashboard. Not a real market.")
     if age is not None and age > STALE_AFTER_SECONDS:
         st.error(f"Snapshot is {age:.0f}s old. The engine may have stopped.")
-    st.info("Phase 1: monitoring only. This build contains no order code and cannot trade.")
+    st.info("Monitoring only: this build contains no order code and cannot trade. "
+            "Strategy runs in M36.1 parity mode, known defects included.")
 
     digits = (snap.get("symbol_spec") or {}).get("digits", 2)
     acct = snap.get("account") or {}
@@ -104,6 +111,29 @@ def render() -> None:
     else:
         st.dataframe(lv, hide_index=True, width="stretch")
 
+    strat = snap.get("strategy") or {}
+    st.subheader("Setup lifecycle (M36.1 entry timeframes)")
+    h1, h2 = st.columns(2)
+    h1.write(f"**{(strat.get('htf_priority') or {}).get('text', 'HTF PRIORITY: -')}** "
+             "(D1/W1 never contribute in M36.1)")
+    h2.write("**SYMBOL CONFLICT: BOTH DIRECTIONS ACTIVE**" if strat.get("symbol_conflict")
+             else "Symbol direction: no active conflict")
+    st.dataframe(pd.DataFrame(setup_rows(snap), columns=SETUP_COLUMNS), hide_index=True, width="stretch")
+
+    st.subheader("Multi-timeframe analysis (last closed bar)")
+    st.dataframe(pd.DataFrame(analysis_rows(snap), columns=ANALYSIS_COLUMNS), hide_index=True, width="stretch")
+
+    st.subheader("Liquidity sweeps (last 16 events)")
+    sw = sweep_rows(snap)
+    if sw:
+        st.dataframe(pd.DataFrame(sw, columns=SWEEP_COLUMNS), hide_index=True, width="stretch")
+    else:
+        st.write("No sweeps detected since start.")
+
+    with st.expander("Recent lifecycle and setup events"):
+        for line in strat.get("lifecycle_history", []) + strat.get("setup_history", []):
+            st.text(line)
+
     with st.expander("Symbol specification"):
         st.json(snap.get("symbol_spec") or {})
     with st.expander("Strategy parameters (M36.1 parity check)"):
@@ -117,7 +147,8 @@ def render() -> None:
 
     st.subheader("Event log")
     f1, f2 = st.columns([1, 2])
-    category = f1.selectbox("Category", ["", "SYSTEM", "CONFIG", "CONNECTION", "DATA", "LIQUIDITY"])
+    category = f1.selectbox("Category", ["", "SYSTEM", "CONFIG", "CONNECTION", "DATA", "LIQUIDITY", "SWEEP", "SETUP", "LIFECYCLE",
+                                         "OBSERVATION"])
     search = f2.text_input("Search")
     ev = client.events(limit=200, category=category or None, search=search or None)
     if ev:

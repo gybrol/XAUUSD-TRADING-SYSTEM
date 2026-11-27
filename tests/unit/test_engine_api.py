@@ -1,5 +1,8 @@
 """Engine cycle, SQLite snapshot/event store and the shared API (I5 prerequisites)."""
 
+import tempfile
+from pathlib import Path
+
 from _helpers import ts
 from fastapi.testclient import TestClient
 
@@ -14,9 +17,13 @@ from xauusd_bot.market.synthetic import SyntheticProvider
 END = ts(2026, 11, 25, 12, 30)
 
 
+def tmp_dir() -> Path:
+    return Path(tempfile.mkdtemp())
+
+
 def make_engine(**params):
     repo = Repository(":memory:")
-    return Engine(M36Parameters(**params), SyntheticProvider(end_time=END), repo), repo
+    return Engine(M36Parameters(**params), SyntheticProvider(end_time=END), repo, data_dir=tmp_dir()), repo
 
 
 def test_cycle_builds_full_snapshot():
@@ -69,7 +76,7 @@ def test_disconnected_snapshot_reports_error():
             return "initialize failed: (-10003, 'IPC initialize failed')"
 
     repo = Repository(":memory:")
-    snap = Engine(M36Parameters(), Down(end_time=END), repo).cycle()
+    snap = Engine(M36Parameters(), Down(end_time=END), repo, data_dir=tmp_dir()).cycle()
     assert snap["connection"] == {"connected": False, "error": "initialize failed: (-10003, 'IPC initialize failed')",
                                   "terminal": None}
     assert repo.events(category="CONNECTION")[0]["event"] == "DISCONNECTED"
@@ -101,3 +108,22 @@ def test_run_check_on_synthetic_passes():
     report = run_check(SyntheticProvider(end_time=END), M36Parameters())
     assert report["pass"] is True
     assert len(report["timeframes"]) == 9
+
+
+def test_snapshot_includes_strategy_state():
+    eng, _ = make_engine()
+    snap = eng.cycle(utc_now=END + 59)
+    st = snap["strategy"]
+    assert [c["timeframe"] for c in st["candidates"]] == ["M1", "M5", "M15", "M30"]
+    assert len(st["timeframe_analysis"]) == 9
+    d1 = next(x for x in st["timeframe_analysis"] if x["timeframe"] == "D1")
+    assert d1["structure"] == "WAITING"  # never analysed, as in M36.1
+    assert st["htf_priority"]["text"].startswith("HTF PRIORITY:")
+    assert isinstance(st["sweeps"], list)
+
+
+def test_engine_runs_many_cycles_on_synthetic_data():
+    eng, repo = make_engine()
+    for _ in range(3):
+        snap = eng.cycle(utc_now=END + 59)
+    assert snap["snapshot_id"] == 3 and repo.latest_snapshot()["strategy"]
