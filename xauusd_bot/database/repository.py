@@ -5,8 +5,9 @@ only to the ``commands`` table (approve, reject, pause, resume); the engine read
 answers those commands. WAL mode lets readers work while the engine writes.
 
 Idempotency: an order row is written with status SENDING *before* the order is sent.
-A unique index allows only one SENDING or ACCEPTED row per setup ID, so the same setup
-can never be sent twice, even after a crash or restart in the middle of a send.
+A unique index allows only one SENDING or ACCEPTED row per (setup ID, attempt), so the
+same attempt can never be sent twice, even after a crash or restart in the middle of a
+send. Attempt 1 is the only attempt unless re-entry is switched on (XLS_ALLOW_SETUP_REENTRY).
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -59,10 +60,14 @@ CREATE TABLE IF NOT EXISTS orders (
     order_ticket INTEGER,
     price REAL,
     message TEXT,
-    request TEXT
+    request TEXT,
+    attempt INTEGER NOT NULL DEFAULT 1
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_one_live_per_setup
-    ON orders(setup_id) WHERE status IN ('SENDING', 'ACCEPTED');
+CREATE TABLE IF NOT EXISTS chart (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    snapshot_id INTEGER NOT NULL,
+    body TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS commands (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_utc TEXT NOT NULL,
@@ -98,10 +103,20 @@ class Repository:
             if str(self.path) != ":memory:":
                 self._db.execute("PRAGMA journal_mode=WAL")
             self._db.executescript(_SCHEMA)
+            self._migrate()
             self._db.execute(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),)
             )
             self._db.commit()
+
+    def _migrate(self) -> None:
+        """Schema 2 -> 3: per-attempt idempotency index (re-entry switch)."""
+        cols = {r["name"] for r in self._db.execute("PRAGMA table_info(orders)")}
+        if "attempt" not in cols:
+            self._db.execute("ALTER TABLE orders ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1")
+        self._db.execute("DROP INDEX IF EXISTS idx_orders_one_live_per_setup")
+        self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_live_attempt ON orders(setup_id, attempt) "
+                         "WHERE status IN ('SENDING', 'ACCEPTED')")
 
     def close(self) -> None:
         with self._lock:
@@ -163,6 +178,27 @@ class Repository:
             out.append(d)
         return out
 
+    def events_after(self, after_id: int, categories: list[str], limit: int = 200) -> list[dict]:
+        marks = ",".join("?" * len(categories))
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT * FROM events WHERE id > ? AND category IN ({marks}) ORDER BY id DESC LIMIT ?",
+                [after_id, *categories, max(1, min(int(limit), 1000))],
+            ).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+    # Chart candles -----------------------------------------------------
+    def save_chart(self, snapshot_id: int, body: dict[str, Any]) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO chart(id, snapshot_id, body) VALUES (1, ?, ?)",
+                             (snapshot_id, json.dumps(body, separators=(",", ":"))))
+            self._db.commit()
+
+    def latest_chart(self) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._db.execute("SELECT snapshot_id, body FROM chart WHERE id = 1").fetchone()
+        return None if row is None else {"snapshot_id": row["snapshot_id"], "timeframes": json.loads(row["body"])}
+
     # Control flags ------------------------------------------------------
     def get_flag(self, key: str, default: str = "") -> str:
         with self._lock:
@@ -176,15 +212,16 @@ class Repository:
 
     # Orders ------------------------------------------------------------
     def begin_order(self, setup_id: str, timeframe: str, side: str, volume: float, stop_loss: float,
-                    take_profit: float, mode: str, request: dict, server_time: int | None = None) -> int:
+                    take_profit: float, mode: str, request: dict, server_time: int | None = None,
+                    attempt: int = 1) -> int:
         now = utc_now_iso()
         with self._lock:
             try:
                 cur = self._db.execute(
                     "INSERT INTO orders(created_utc, updated_utc, server_time, setup_id, timeframe, side, volume, "
-                    "stop_loss, take_profit, mode, status, request) VALUES (?,?,?,?,?,?,?,?,?,?,'SENDING',?)",
+                    "stop_loss, take_profit, mode, status, request, attempt) VALUES (?,?,?,?,?,?,?,?,?,?,'SENDING',?,?)",
                     (now, now, server_time, setup_id, timeframe, side, volume, stop_loss, take_profit, mode,
-                     json.dumps(request, separators=(",", ":"))),
+                     json.dumps(request, separators=(",", ":")), attempt),
                 )
             except sqlite3.IntegrityError as exc:
                 self._db.rollback()
@@ -209,6 +246,14 @@ class Repository:
                 (setup_id,),
             ).fetchone()
         return dict(row) if row else None
+
+    def live_orders_for_setup(self, setup_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM orders WHERE setup_id=? AND status IN ('SENDING','ACCEPTED') ORDER BY id",
+                (setup_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def recent_orders(self, limit: int = 20) -> list[dict]:
         with self._lock:

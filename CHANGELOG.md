@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0 - Phase 5: dashboards (chart, alerts, performance)
+
+Added
+* Re-entry switch `XLS_ALLOW_SETUP_REENTRY` (default false = one order per setup ID). When true, the EA's re-entry
+  after a closed trade is allowed as a new numbered attempt. Orders table schema 3 (`attempt` column), migrated
+  automatically from schema 2. An order with an unknown outcome still blocks every further attempt.
+* Price chart on both dashboards (M1, M5, M15, M30, H1, H4) with liquidity levels, active FVG, sweeps, preview
+  entry/SL/TP and this bot's positions. `GET /api/chart?tf=M5&bars=120`; the engine stores 300 bars per timeframe.
+* Alerts: `audit/alerts.py` classifies events; `GET /api/alerts?after_id=N`. Web toasts and desktop Windows
+  notifications for new alerts only (history is not replayed at start-up).
+* Performance: closed trades from the deal history by position ID (so SL/TP exits are included), win rate, profit
+  factor, averages, largest win/loss, max drawdown, today's result, equity curve.
+* Daily guard state changes are logged as `RISK` events (and alerts).
+* Web dashboard reorganised into sidebar views; desktop gains Chart, Performance and Alerts tabs.
+* Deal records carry `position_id` and `reason` (SL, TP, client, expert...).
+* 11 new unit tests (200 in total).
+
+
 ## 0.4.0 - Phase 4: risk engine and demo-only execution (signal-only by default)
 
 Added

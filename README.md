@@ -2,9 +2,10 @@
 
 Python migration of the **M36.1** MQL5 liquidity-sweep Expert Advisor for MetaTrader 5 (Exness, `XAUUSDm`).
 
-> **Current version: 0.4.0, Phase 4 (risk engine and demo-only execution).** The bot now runs the full M36.1
+> **Current version: 0.5.0, Phase 5 (dashboards).** The bot now runs the full M36.1
 > pipeline: liquidity map, sweeps, setup lifecycle, quality score, the broker-based risk preview (daily guard,
-> manual and other-EA exposure, stop, target, lot size, margin) and order execution.
+> manual and other-EA exposure, stop, target, lot size, margin) and order execution. Both dashboards show a
+> price chart with the strategy's levels and trade lines, alerts, and the bot's trade history and performance.
 >
 > **By default it still sends nothing.** The default mode is `SIGNAL_ONLY` and the M36.1 switch
 > `enable_auto_trading` is `false`. Sending an order needs a deliberate change to *both*, and a **DEMO** account:
@@ -87,12 +88,25 @@ pins each one. Fixes will come as separate switches, each approved by you, off b
   again immediately before sending.
 * At most one order per setup ID. The order is written to the database as `SENDING` before it is sent, so a crash
   or restart can never resend it. M36.1 could re-enter the same setup after its first trade closed, if the setup was
-  recreated from the same sweep (defect D4); this guard prevents that. Tell me if you want EA behaviour instead.
+  recreated from the same sweep (defect D4); this guard prevents that. Set `XLS_ALLOW_SETUP_REENTRY=true` for the
+  EA's behaviour (each re-entry is a new numbered attempt; an order with an unknown outcome still blocks).
 * A **Pause new orders** button on both dashboards. Nothing ever closes or modifies positions: M36.1 has no trade
   management, and neither has this bot.
 * `EXECUTION_BLOCKED` and the risk-preview log line are recorded when they change, not every second.
 * If the order call itself fails with an exception, the outcome is unknown; the setup stays locked and the event log
   says to check the terminal.
+
+### Phase 5 additions (dashboards)
+
+| Feature | Web (sidebar view) | Desktop (tab) | Source |
+|---|---|---|---|
+| Price chart M1-H4: candles, liquidity levels, active FVG zone, sweep markers, entry / SL / TP of a valid preview, this bot's positions with SL/TP | Chart | Chart | `dashboard/chart_data.py`, `web_charts.py`, `desktop_chart.py`; `GET /api/chart` |
+| Alerts: READY setup, approval needed / expired, order accepted / rejected / unknown, execution blocked, exposure change, daily guard, disconnects, engine errors, pause | toasts + Overview list | Windows notification + Alerts tab | `audit/alerts.py`; `GET /api/alerts` |
+| Closed trades (30 days, by magic number and position ID), win rate, profit factor, average win/loss, max drawdown, today, equity curve | Performance | Performance | `audit/performance.py` |
+| Views: Overview, Chart, Setups, Performance, Market data, Events | sidebar | tabs | `dashboard/web_app.py`, `desktop_app.py` |
+
+New events: `RISK DAILY_GUARD_BLOCKED` / `DAILY_GUARD_CLEARED` when the daily guard changes state. The engine re-reads
+30 days of deal history once a minute and right after each of its own orders.
 
 Not yet included (later phases): historical replay and backtesting (Phase 6), VPS service setup (Phase 7).
 
@@ -193,6 +207,7 @@ Please send the `check*.json` files and the `compare_levels.py` output back; Pha
 | E5 | Press **Reject** on the next proposal; then **Pause** and wait for another | Rejected setup never sent; while paused, `EXECUTION_BLOCKED Trading is paused` and nothing sent |
 | E6 | While our position is open, wait for another READY setup | `EXECUTION_BLOCKED This EA already has an open position...` |
 | E7 | Log in to a real account with demo trading enabled | `Can send orders: NO`, nothing sent |
+| E8 | During E4-E6, keep both dashboards open | Chart shows the setup's FVG and the entry / SL / TP lines, then the position; alerts appear for approval and order; after the trade closes it appears under Performance with the right net result |
 
 Only after these pass on demo will we discuss `FULL_AUTO`, and only after a demo validation period agreed with you
 will live trading be considered.

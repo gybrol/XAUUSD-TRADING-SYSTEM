@@ -25,6 +25,7 @@ from typing import Any
 
 from .. import PHASE, REFERENCE_EA, __version__
 from ..audit.event_logger import EventLogger
+from ..audit.performance import closed_trades, performance
 from ..config.trading_parameters import M36Parameters, changed_from_defaults
 from ..core.clock import ServerOffset, format_server, measure_server_offset, server_day_start
 from ..core.models import LiquidityLevel, SymbolSpec, TickSnapshot, Timeframe
@@ -43,6 +44,10 @@ from ..strategy.market_view import MarketView, load_count
 log = logging.getLogger(__name__)
 
 LEVEL_REBUILD_SECONDS = 5  # line 372
+CHART_TIMEFRAMES = (Timeframe.M1, Timeframe.M5, Timeframe.M15, Timeframe.M30, Timeframe.H1, Timeframe.H4)
+CHART_BARS = 300
+HISTORY_DAYS = 30
+HISTORY_REFRESH_SECONDS = 60
 
 
 class Engine:
@@ -55,6 +60,7 @@ class Engine:
         data_dir: Path = Path("data"),
         mode: TradingMode = TradingMode.SIGNAL_ONLY,
         approval_timeout_seconds: int = 60,
+        allow_setup_reentry: bool = False,
     ):
         self.params = params
         self.provider = provider
@@ -75,10 +81,14 @@ class Engine:
         self.market: MarketView | None = None
         self.mode = mode
         self.executor = Executor(params, mode, repo, provider, provider.symbol, approval_timeout_seconds,
-                                 sink=self._execution_sink)
+                                 sink=self._execution_sink, allow_setup_reentry=allow_setup_reentry)
         self.exposure_auditor = ExposureAuditor()
         self._account = None
         self._terminal = None
+        self._guard_reason = "DAILY GUARD OK"
+        self._performance: dict[str, Any] | None = None
+        self._history_read_at = -HISTORY_REFRESH_SECONDS
+        self._last_result_seen = None
 
     # ------------------------------------------------------------------
     def start(self) -> None:
@@ -164,13 +174,47 @@ class Engine:
         # 7. exposure audit, from a fresh read after any execution
         snapshot["exposure"] = self._exposure_part(server_now)
         snapshot["daily_guard"] = risk_inputs.daily_guard().to_dict() if risk_inputs else None
+        if risk_inputs:
+            self._audit_daily_guard(risk_inputs.daily_guard(), server_now)
+        snapshot["performance"] = self._performance_part(server_now)
 
         snapshot.update(self._market_part(tick, spec, server_now))
         snapshot["trading"] = self.executor.status(self._account, self._terminal)
         if self.strategy is not None:
             snapshot["strategy"] = self.strategy.snapshot(market, tick)
         self._publish(snapshot)
+        self.repo.save_chart(snapshot["snapshot_id"], {
+            tf.value: [[c.time, c.open, c.high, c.low, c.close] for c in market.rates(tf, CHART_BARS).oldest_first()]
+            for tf in CHART_TIMEFRAMES
+        })
         return snapshot
+
+    def _audit_daily_guard(self, guard, server_now: int) -> None:
+        if guard.reason == self._guard_reason:
+            return
+        if guard.ok:
+            self.events.event("RISK", "DAILY_GUARD_CLEARED", guard.reason, guard.to_dict(), server_time=server_now)
+        else:
+            self.events.event("RISK", "DAILY_GUARD_BLOCKED", guard.reason, guard.to_dict(), server_time=server_now,
+                              level=logging.WARNING)
+        self._guard_reason = guard.reason
+
+    def _performance_part(self, server_now: int) -> dict[str, Any] | None:
+        """Closed trades of this bot over 30 days, re-read once a minute (and after our own orders)."""
+        if self.executor.last_result is not self._last_result_seen:  # an order was just sent
+            self._last_result_seen = self.executor.last_result
+            self._history_read_at = -HISTORY_REFRESH_SECONDS
+        if server_now - self._history_read_at < HISTORY_REFRESH_SECONDS and self._performance is not None:
+            return self._performance
+        deals = self.provider.deals_between(server_now - HISTORY_DAYS * 86400, server_now + 86400)
+        if deals is None:
+            return self._performance
+        trades = closed_trades(deals, self.provider.symbol, self.params.magic_number)
+        perf = performance(trades, server_day_start(server_now))
+        self._performance = {"days": HISTORY_DAYS, "summary": perf.to_dict(),
+                             "trades": [t.to_dict() for t in reversed(trades[-50:])]}
+        self._history_read_at = server_now
+        return self._performance
 
     def _risk_inputs(self, tick: TickSnapshot | None, spec: SymbolSpec | None, server_now: int) -> RiskInputs | None:
         positions, orders = self.provider.positions(), self.provider.orders()

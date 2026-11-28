@@ -105,7 +105,8 @@ def test_broker_rejection_then_30_second_pause():
 
 def test_one_order_per_setup_id():
     mk = Market(params=AUTO)
-    mk.repo.begin_order(SETUP, "M5", "SELL", 0.12, 101.78, 89.0, "FULL_AUTO", {})
+    oid = mk.repo.begin_order(SETUP, "M5", "SELL", 0.12, 101.78, 89.0, "FULL_AUTO", {})
+    mk.repo.finish_order(oid, "ACCEPTED", 10009, 1, 1, 97.9, "done")
     ex = mk.executor(TradingMode.FULL_AUTO)
     mk.run(ex)
     assert mk.broker.sent == []
@@ -211,3 +212,56 @@ def test_trading_mode_parse():
     assert TradingMode.parse("full_auto") is TradingMode.FULL_AUTO
     with pytest.raises(ValueError):
         TradingMode.parse("LIVE")
+
+
+# --- Re-entry switch (Phase 5) ---------------------------------------------------
+def test_reentry_switch_restores_ea_behaviour_after_trade_closed():
+    for allow, expected_sends in ((False, 0), (True, 1)):
+        mk = Market(params=AUTO)
+        mk.repo.finish_order(mk.repo.begin_order(SETUP, "M5", "SELL", 0.12, 101.78, 89.0, "FULL_AUTO", {}),
+                             "ACCEPTED", 10009, 1, 1, 97.9, "done")  # first trade, already closed
+        ex = mk.executor(TradingMode.FULL_AUTO, allow_setup_reentry=allow)
+        mk.run(ex)
+        assert len(mk.broker.sent) == expected_sends
+        if allow:
+            assert [o["attempt"] for o in mk.repo.recent_orders()] == [2, 1]
+            assert ex.status(mk.account, mk.terminal)["allow_setup_reentry"] is True
+
+
+def test_reentry_never_follows_an_unknown_outcome():
+    mk = Market(params=AUTO)
+    mk.repo.begin_order(SETUP, "M5", "SELL", 0.12, 101.78, 89.0, "FULL_AUTO", {})  # stays SENDING
+    ex = mk.executor(TradingMode.FULL_AUTO, allow_setup_reentry=True)
+    mk.run(ex)
+    assert mk.broker.sent == []
+    assert lifecycle(mk) == [("EXECUTION_BLOCKED",
+                              "An earlier order for this setup has an unknown outcome - check the terminal")]
+
+
+def test_schema_2_database_is_migrated(tmp_path):
+    import sqlite3
+
+    from xauusd_bot.database.repository import Repository
+
+    path = tmp_path / "old.sqlite3"
+    db = sqlite3.connect(path)
+    db.executescript("""
+        CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, created_utc TEXT NOT NULL, updated_utc TEXT NOT NULL,
+            server_time INTEGER, setup_id TEXT NOT NULL, timeframe TEXT NOT NULL, side TEXT NOT NULL,
+            volume REAL NOT NULL, stop_loss REAL NOT NULL, take_profit REAL NOT NULL, mode TEXT NOT NULL,
+            status TEXT NOT NULL, retcode INTEGER, deal INTEGER, order_ticket INTEGER, price REAL, message TEXT,
+            request TEXT);
+        CREATE UNIQUE INDEX idx_orders_one_live_per_setup ON orders(setup_id) WHERE status IN ('SENDING','ACCEPTED');
+        INSERT INTO orders(created_utc, updated_utc, setup_id, timeframe, side, volume, stop_loss, take_profit, mode,
+            status) VALUES ('t','t','S1','M5','SELL',0.1,1,1,'FULL_AUTO','ACCEPTED');
+    """)
+    db.commit()
+    db.close()
+    repo = Repository(path)
+    assert repo.live_orders_for_setup("S1")[0]["attempt"] == 1
+    repo.begin_order("S1", "M5", "SELL", 0.1, 1, 1, "FULL_AUTO", {}, attempt=2)
+    import pytest
+
+    from xauusd_bot.database.repository import DuplicateOrderError
+    with pytest.raises(DuplicateOrderError):
+        repo.begin_order("S1", "M5", "SELL", 0.1, 1, 1, "FULL_AUTO", {}, attempt=2)

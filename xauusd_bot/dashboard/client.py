@@ -43,6 +43,21 @@ class ApiClient:
             return False, f"API returned {r.status_code}: {r.text[:200]}"
         return True, f"Command #{r.json()['command_id']} queued; the engine answers it within a second."
 
+    def alerts(self, after_id: int = 0, limit: int = 50) -> list[dict]:
+        try:
+            r = requests.get(f"{self.base_url}/api/alerts", params={"after_id": after_id, "limit": limit},
+                             timeout=self.timeout)
+            return r.json() if r.status_code == 200 else []
+        except requests.RequestException:
+            return []
+
+    def chart(self, tf: str, bars: int = 120) -> list[list[float]]:
+        try:
+            r = requests.get(f"{self.base_url}/api/chart", params={"tf": tf, "bars": bars}, timeout=self.timeout)
+            return r.json()["candles"] if r.status_code == 200 else []
+        except requests.RequestException:
+            return []
+
     def events(self, limit: int = 50, category: str | None = None, search: str | None = None) -> list[dict]:
         params: dict[str, Any] = {"limit": limit}
         if category:
@@ -266,3 +281,38 @@ def order_rows(snap: dict[str, Any]) -> list[list[Any]]:
              fmt_price(o["stop_loss"], digits), fmt_price(o["take_profit"], digits), o["mode"], o["status"],
              o.get("retcode") or "-", o.get("deal") or "-", fmt_price(o.get("price"), digits) if o.get("price") else "-",
              o.get("message") or ""] for o in (snap.get("trading") or {}).get("orders", [])]
+
+
+# --- Phase 5: performance and alerts ----------------------------------------------
+TRADE_COLUMNS = ["Position", "Side", "Lots", "Opened (server)", "Open price", "Closed (server)", "Close price",
+                 "Net", "Exit", "Comment"]
+
+
+def performance_rows(snap: dict[str, Any]) -> list[tuple[str, str]]:
+    perf = snap.get("performance") or {}
+    p = perf.get("summary")
+    if not p:
+        return [("History", "deal history not available yet")]
+    pf = "-" if p.get("profit_factor") is None else f"{p['profit_factor']:.2f}"
+    return [
+        (f"Closed trades ({perf.get('days')} days)", f"{p['trades']} ({p['wins']} won, {p['losses']} lost)"),
+        ("Win rate", f"{p['win_rate']:.1f} %"),
+        ("Net result", f"{p['net']:,.2f}"),
+        ("Gross profit / gross loss", f"{p['gross_profit']:,.2f} / {p['gross_loss']:,.2f}"),
+        ("Profit factor", pf),
+        ("Average win / average loss", f"{p['average_win']:,.2f} / {p['average_loss']:,.2f}"),
+        ("Largest win / largest loss", f"{p['largest_win']:,.2f} / {p['largest_loss']:,.2f}"),
+        ("Max drawdown (closed trades)", f"{p['max_drawdown']:,.2f}"),
+        ("Today", f"{p['today_trades']} trades, net {p['today_net']:,.2f}"),
+    ]
+
+
+def trade_rows(snap: dict[str, Any]) -> list[list[Any]]:
+    digits = (snap.get("symbol_spec") or {}).get("digits", 2)
+    return [[t["position_id"], t["side"], f"{t['volume']:.2f}", _t(t["open_time"]), fmt_price(t["open_price"], digits),
+             _t(t["close_time"]), fmt_price(t["close_price"], digits), f"{t['net']:,.2f}", t["exit_reason"],
+             t["comment"]] for t in (snap.get("performance") or {}).get("trades", [])]
+
+
+def alert_text(a: dict[str, Any]) -> str:
+    return f"[{a['severity']}] {a['title']}: {a['message']}"

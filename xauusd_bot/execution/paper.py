@@ -66,6 +66,6 @@ class PaperBroker:
         self.deal_list.append(DealInfo(ticket, request.symbol, request.magic,
                                        DEAL_TYPE_SELL if request.is_sell else DEAL_TYPE_BUY, DEAL_ENTRY_IN,
                                        volume=request.volume, price=price, time=tick.time, order=ticket,
-                                       comment=request.comment))
+                                       comment=request.comment, position_id=ticket, reason=3))
         return OrderResult(retcode=RETCODE_DONE, deal=ticket, order=ticket, price=price, volume=request.volume,
                            comment="Request executed (paper)")

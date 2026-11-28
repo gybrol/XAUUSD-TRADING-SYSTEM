@@ -16,6 +16,8 @@ Environment variables (all optional):
   XLS_PARAMETERS_FILE   strategy profile TOML, default the M36.1 parity profile
   XLS_TRADING_MODE      SIGNAL_ONLY (default), MANUAL_APPROVAL or FULL_AUTO
   XLS_APPROVAL_TIMEOUT_SECONDS  how long a dashboard approval stays valid, default 60
+  XLS_ALLOW_SETUP_REENTRY  true = M36.1 behaviour: the same setup may be traded again after its first
+                        trade has closed. Default false: one order per setup ID.
   XLS_API_TOKEN         if set, approve/reject/pause/resume calls must send it in the X-API-Token header
 
 Sending any order needs all of: XLS_TRADING_MODE = MANUAL_APPROVAL or FULL_AUTO,
@@ -46,6 +48,7 @@ class AppSettings(BaseModel):
     trading_mode: str = "SIGNAL_ONLY"
     approval_timeout_seconds: int = 60
     api_token: str | None = None
+    allow_setup_reentry: bool = False
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "AppSettings":
@@ -69,6 +72,7 @@ class AppSettings(BaseModel):
             trading_mode=(get("XLS_TRADING_MODE") or "SIGNAL_ONLY").upper(),
             approval_timeout_seconds=int(get("XLS_APPROVAL_TIMEOUT_SECONDS") or 60),
             api_token=get("XLS_API_TOKEN"),
+            allow_setup_reentry=(get("XLS_ALLOW_SETUP_REENTRY") or "false").lower() in ("1", "true", "yes", "on"),
         )
 
     def redacted(self) -> dict:

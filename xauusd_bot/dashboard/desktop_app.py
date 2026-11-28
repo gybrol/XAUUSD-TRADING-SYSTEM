@@ -18,7 +18,9 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
+    QComboBox,
     QPushButton,
+    QSystemTrayIcon,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -32,6 +34,7 @@ from PySide6.QtWidgets import (
 from xauusd_bot.dashboard.client import (
     ANALYSIS_COLUMNS,
     ORDER_COLUMNS,
+    TRADE_COLUMNS,
     QUALITY_COLUMNS,
     RISK_COLUMNS,
     SETUP_COLUMNS,
@@ -41,6 +44,7 @@ from xauusd_bot.dashboard.client import (
     approve_payload,
     exposure_rows,
     order_rows,
+    performance_rows,
     proposal,
     proposal_text,
     quality_rows,
@@ -48,6 +52,7 @@ from xauusd_bot.dashboard.client import (
     selection_text,
     setup_rows,
     sweep_rows,
+    trade_rows,
     ApiClient,
     fmt_money,
     fmt_price,
@@ -55,7 +60,11 @@ from xauusd_bot.dashboard.client import (
     snapshot_age_seconds,
 )
 
+from xauusd_bot.dashboard.chart_data import CHART_TIMEFRAMES, overlays
+from xauusd_bot.dashboard.desktop_chart import CandleChart
+
 REFRESH_MS = 2000
+TRAY_SEVERITIES = ("CRITICAL", "WARNING", "ACTION", "SUCCESS")
 
 
 def _table(headers: list[str]) -> QTableWidget:
@@ -160,6 +169,54 @@ class MainWindow(QMainWindow):
         self.order_table = _table(ORDER_COLUMNS)
         tl.addWidget(self.order_table)
         tabs.addTab(trading, "Trading")
+
+        chart_tab = QWidget()
+        cl = QVBoxLayout(chart_tab)
+        chart_bar = QHBoxLayout()
+        chart_bar.addWidget(QLabel("Timeframe"))
+        self.chart_tf = QComboBox()
+        self.chart_tf.addItems(list(CHART_TIMEFRAMES))
+        self.chart_tf.setCurrentText("M5")
+        self.chart_tf.currentTextChanged.connect(lambda _: self.refresh())
+        chart_bar.addWidget(self.chart_tf)
+        chart_bar.addWidget(QLabel("Bars"))
+        self.chart_bars = QComboBox()
+        self.chart_bars.addItems(["60", "120", "200", "300"])
+        self.chart_bars.setCurrentText("120")
+        self.chart_bars.currentTextChanged.connect(lambda _: self.refresh())
+        chart_bar.addWidget(self.chart_bars)
+        chart_bar.addStretch(1)
+        cl.addLayout(chart_bar)
+        self.chart = CandleChart()
+        cl.addWidget(self.chart, 1)
+        legend = QLabel("Dotted: liquidity levels (red highs, green lows). Yellow: active FVG. Purple triangles: "
+                        "sweeps. Dashed: entry / SL / TP of a valid preview and this bot's positions. Server time.")
+        legend.setWordWrap(True)
+        cl.addWidget(legend)
+        tabs.addTab(chart_tab, "Chart")
+
+        perf = QWidget()
+        pl = QVBoxLayout(perf)
+        pl.addWidget(QLabel("This bot's closed trades (last 30 days, by magic number)"))
+        self.perf_table = _table(["Item", "Value"])
+        pl.addWidget(self.perf_table)
+        self.trade_table = _table(TRADE_COLUMNS)
+        pl.addWidget(self.trade_table, 1)
+        tabs.addTab(perf, "Performance")
+
+        alerts = QWidget()
+        al = QVBoxLayout(alerts)
+        al.addWidget(QLabel("Alerts (also shown as Windows notifications)"))
+        self.alert_table = _table(["ID", "UTC", "Severity", "Title", "Message"])
+        al.addWidget(self.alert_table)
+        tabs.addTab(alerts, "Alerts")
+        self._alerts: list[dict] = []
+        self._last_alert_id: int | None = None
+        self.tray = QSystemTrayIcon(self)
+        self.tray.setIcon(self.style().standardIcon(self.style().StandardPixmap.SP_ComputerIcon))
+        self.tray.setToolTip("XAUUSD bot")
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray.show()
         self._proposal = None
 
         setups = QWidget()
@@ -254,6 +311,25 @@ class MainWindow(QMainWindow):
         _fill(self.exposure_table, [list(r) for r in exposure_rows(snap)])
         _fill(self.order_table, order_rows(snap))
 
+    def _refresh_alerts(self) -> None:
+        """Show a notification for each alert newer than the last one seen (none for history at start-up)."""
+        if self._last_alert_id is None:
+            self._alerts = self.client.alerts(0, 200)[-50:]
+            self._last_alert_id = self._alerts[-1]["id"] if self._alerts else 0
+        else:
+            new = self.client.alerts(self._last_alert_id, 20)
+            for a in new:
+                if a["severity"] in TRAY_SEVERITIES and self.tray.isVisible():
+                    icon = (QSystemTrayIcon.MessageIcon.Critical if a["severity"] == "CRITICAL"
+                            else QSystemTrayIcon.MessageIcon.Warning if a["severity"] == "WARNING"
+                            else QSystemTrayIcon.MessageIcon.Information)
+                    self.tray.showMessage(f"XAUUSD bot: {a['title']}", a["message"][:200], icon, 8000)
+            if new:
+                self._last_alert_id = new[-1]["id"]
+                self._alerts = (self._alerts + new)[-50:]
+        _fill(self.alert_table, [[a["id"], a["created_utc"], a["severity"], a["title"], a["message"]]
+                                 for a in reversed(self._alerts)])
+
     def refresh(self) -> None:
         snap, err = self.client.snapshot()
         if snap is None:
@@ -299,6 +375,11 @@ class MainWindow(QMainWindow):
         _fill(self.setup_table, setup_rows(snap))
         _fill(self.analysis_table, analysis_rows(snap))
         self._refresh_trading(snap, digits)
+        tf = self.chart_tf.currentText()
+        self.chart.set_data(self.client.chart(tf, int(self.chart_bars.currentText())), overlays(snap, tf), digits)
+        _fill(self.perf_table, [list(r) for r in performance_rows(snap)])
+        _fill(self.trade_table, trade_rows(snap))
+        self._refresh_alerts()
         self.selection_label.setText(selection_text(snap))
         _fill(self.quality_table, quality_rows(snap))
         _fill(self.audit_table, [[line] for line in strat.get("quality_audit") or []])

@@ -9,7 +9,8 @@ Added safety layers (not in M36.1, documented in the README):
   * mode: SIGNAL_ONLY (default) never sends; MANUAL_APPROVAL sends only an approved setup;
   * pause switch on the dashboards blocks new orders;
   * this build refuses any non-DEMO account, even if ``demo_account_only`` is set to false;
-  * idempotency: at most one order per setup ID (orders table written before sending);
+  * idempotency: at most one order per setup ID (orders table written before sending), unless
+    ``allow_setup_reentry`` is on, which restores the EA's re-entry after the first trade has closed;
   * EXECUTION_BLOCKED is recorded once per setup and reason, not every second.
 
 Positions are never modified or closed: M36.1 has no trade management, and neither has this.
@@ -73,7 +74,7 @@ class Proposal:
 class Executor:
     def __init__(self, params: M36Parameters, mode: TradingMode, repo: Repository, broker: TradingBroker,
                  symbol: str, approval_timeout_seconds: int = 60, clock: Callable[[], float] = time.time,
-                 sink: Callable[[str, str, str, Any], None] | None = None):
+                 sink: Callable[[str, str, str, Any], None] | None = None, allow_setup_reentry: bool = False):
         self.p = params
         self.mode = mode
         self.repo = repo
@@ -82,6 +83,7 @@ class Executor:
         self.approval_timeout = approval_timeout_seconds
         self.clock = clock
         self.sink = sink
+        self.allow_setup_reentry = allow_setup_reentry
         self.proposal: Proposal | None = None
         self.rejected_setups: set[str] = set()
         self.last_rejected_setup = ""
@@ -260,9 +262,17 @@ class Executor:
             deviation_points=p.max_deviation_points, magic=p.magic_number, comment=f"XLS M36 {tf.value}",
             filling=filling_by_symbol(spec.filling_mode), setup_id=setup_id,
         )
+        earlier = self.repo.live_orders_for_setup(setup_id)
+        if any(o["status"] == "SENDING" for o in earlier):
+            self._blocked(strategy, setup_id, "An earlier order for this setup has an unknown outcome - check the terminal")
+            return
+        if earlier and not self.allow_setup_reentry:
+            self._blocked(strategy, setup_id, "An order was already sent for this setup ID (idempotency guard)")
+            return
+        attempt = len(earlier) + 1
         try:
             order_id = self.repo.begin_order(setup_id, tf.value, "SELL" if sell else "BUY", rp.volume, rp.stop_loss,
-                                             rp.take_profit, self.mode.value, request.to_dict(), server_now)
+                                             rp.take_profit, self.mode.value, request.to_dict(), server_now, attempt)
         except DuplicateOrderError:
             self._blocked(strategy, setup_id, "An order was already sent for this setup ID (idempotency guard)")
             return
@@ -317,6 +327,7 @@ class Executor:
             "can_send": not blockers,
             "blockers": blockers,
             "approval_timeout_seconds": self.approval_timeout,
+            "allow_setup_reentry": self.allow_setup_reentry,
             "proposal": None if pr is None else pr.to_dict() | {
                 "approved": pr.approved_utc is not None,
                 "rejected": pr.setup_id in self.rejected_setups,
