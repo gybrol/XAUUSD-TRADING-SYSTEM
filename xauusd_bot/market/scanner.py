@@ -17,8 +17,9 @@ RatesFn = Callable[[Timeframe, int], Series]
 
 
 class TimeframeScanner:
-    def __init__(self, params: M36Parameters):
+    def __init__(self, params: M36Parameters, validate: bool = True):
         self.params = params
+        self.validate = validate  # backtests skip the (report-only) candle validation for speed
         self.status: dict[Timeframe, TimeframeStatus] = {tf: TimeframeStatus(tf) for tf in ALL_TIMEFRAMES}
         self.validation: dict[Timeframe, ValidationReport] = {}
         self.scan_count = 0
@@ -48,9 +49,10 @@ class TimeframeScanner:
             st.validation_issues = []
             return 0
 
-        report = validate_series(rates, tf)
-        self.validation[tf] = report
-        st.validation_issues = report.issues()
+        if self.validate:
+            report = validate_series(rates, tf)
+            self.validation[tf] = report
+            st.validation_issues = report.issues()
 
         closed_time = rates[1].time
         st.ready = True

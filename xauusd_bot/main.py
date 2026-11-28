@@ -5,6 +5,8 @@
   xauusd-bot web                               open the Streamlit dashboard
   xauusd-bot desktop                           open the PySide6 dashboard
   xauusd-bot check [--synthetic]               one-shot Phase 1 acceptance check (JSON report)
+  xauusd-bot download --from D --to D          copy history from the MT5 terminal to CSV files
+  xauusd-bot backtest --from D --to D          replay CSV history through the engine (simulated broker)
 """
 
 from __future__ import annotations
@@ -208,6 +210,105 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0 if report.get("pass") else 1
 
 
+def _date(text: str) -> int:
+    """YYYY-MM-DD (or YYYY-MM-DD HH:MM) as server-time seconds."""
+    fmt = "%Y-%m-%d %H:%M" if " " in text else "%Y-%m-%d"
+    return int(datetime.strptime(text, fmt).replace(tzinfo=timezone.utc).timestamp())
+
+
+def cmd_download(args: argparse.Namespace) -> int:
+    from .backtesting.historical_data import csv_path, download_from_mt5, save_csv, save_spec
+    from .core.clock import format_server
+
+    settings = AppSettings.from_env()
+    params = load_parameters(settings.parameters_file)
+    provider = _provider(settings, params, synthetic=False)
+    if not provider.connect():
+        print(f"MT5 connection failed: {provider.last_error()}")
+        return 1
+    try:
+        spec = provider.symbol_spec()
+        data = download_from_mt5(provider.mt5, provider.symbol, _date(args.date_from), _date(args.date_to))
+    finally:
+        provider.shutdown()
+    out = Path(args.output)
+    out.mkdir(parents=True, exist_ok=True)
+    for tf, bars in data.items():
+        save_csv(csv_path(out, provider.symbol, tf), bars)
+        first = format_server(bars[0].time)[:16] if bars else "-"
+        print(f"{tf.value:>4}: {len(bars):>8} bars from {first}")
+    if spec:
+        save_spec(out, spec)
+    if not data.get(ALL_TIMEFRAMES[0]):
+        print("No M1 bars were returned. Raise Tools > Options > Charts > Max bars in chart and try again.")
+        return 1
+    return 0
+
+
+def cmd_backtest(args: argparse.Namespace) -> int:
+    from .backtesting.historical_data import load_history, load_spec
+    from .backtesting.runner import BacktestConfig
+
+    settings = AppSettings.from_env()
+    params = load_parameters(args.parameters or settings.parameters_file)
+    symbol = params.symbol or settings.symbol
+    data, built = load_history(Path(args.data), symbol)
+    m1 = data[ALL_TIMEFRAMES[0]]
+    if args.spread_points is None and not any(b.spread for b in m1):
+        print("The M1 data has no spread column (all zero). Pass --spread-points.")
+        return 2
+    cfg = BacktestConfig(symbol=symbol, balance=args.balance, leverage=args.leverage,
+                         spread_points=args.spread_points, commission_per_lot=args.commission_per_lot,
+                         slippage_points=args.slippage_points, allow_setup_reentry=settings.allow_setup_reentry)
+    spec = load_spec(Path(args.data), symbol)
+    if spec:
+        for f in ("digits", "point", "volume_min", "volume_max", "volume_step"):
+            setattr(cfg, f, spec[f])
+        cfg.contract_size, cfg.stops_level = spec["trade_contract_size"], spec["trade_stops_level"]
+    else:
+        print(f"No {symbol}_spec.json beside the data: assuming digits 3, point 0.001, contract 100.")
+    start, end = _date(args.date_from), _date(args.date_to)
+    out = Path(args.output)
+
+    def progress(done: int, total: int) -> None:
+        print(f"  {done:,} / {total:,} minutes", flush=True)
+
+    if built:
+        print("Built from M1 (no CSV given): " + ", ".join(built))
+    try:
+        return _run_backtest_cli(args, params, data, built, cfg, start, end, out, progress)
+    except ValueError as exc:  # period outside the data
+        print(f"Backtest not run: {exc}")
+        return 2
+
+
+def _run_backtest_cli(args, params, data, built, cfg, start, end, out, progress) -> int:
+    from .backtesting.report import write_report
+    from .backtesting.runner import run_backtest
+    from .backtesting.walk_forward import walk_forward
+
+    if args.windows > 1:
+        result = walk_forward(params, data, start, end, args.windows, cfg, out, progress)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "walk_forward.json").write_text(json.dumps(result | {"built_from_m1": built}, indent=2),
+                                               encoding="utf-8")
+        for w in result["windows"]:
+            print(f"window {w['window']}: {w['from']} to {w['to']}  trades {w['trades']}  net {w['net']:.2f}  "
+                  f"max DD {w['max_equity_drawdown_pct']:.2f} %")
+        print(f"{result['profitable_windows']} of {len(result['windows'])} windows profitable. Report: {out}")
+        return 0
+    r = run_backtest(params, data, start, end, cfg, progress)
+    s = write_report(r, params.magic_number, out)
+    if built:
+        s["built_from_m1"] = built
+        (out / "summary.json").write_text(json.dumps(s, indent=2, default=str), encoding="utf-8")
+    t = s["trades"]
+    print(f"{t['trades']} trades, net {t['net']:.2f}, return {s['account']['return_pct']:+.2f} %, "
+          f"max DD {s['account']['max_equity_drawdown_pct']:.2f} %, {s['setups']['fully_confirmed']} confirmed "
+          f"setups. Report: {out / 'report.md'}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="xauusd-bot", description=f"XAUUSD bot {__version__} - {PHASE}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -224,6 +325,25 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--synthetic", action="store_true")
     p.add_argument("--output", help="also write the JSON report to this file")
     p.set_defaults(func=cmd_check)
+    p = sub.add_parser("download", help="copy history from the MT5 terminal to CSV files")
+    p.add_argument("--from", dest="date_from", required=True, help="YYYY-MM-DD, server time")
+    p.add_argument("--to", dest="date_to", required=True, help="YYYY-MM-DD, server time")
+    p.add_argument("--output", default="data/history")
+    p.set_defaults(func=cmd_download)
+    p = sub.add_parser("backtest", help="replay history through the engine on a simulated broker")
+    p.add_argument("--data", default="data/history", help="folder with <SYMBOL>_<TF>.csv files (M1 required)")
+    p.add_argument("--from", dest="date_from", required=True, help="YYYY-MM-DD, server time")
+    p.add_argument("--to", dest="date_to", required=True, help="YYYY-MM-DD, server time")
+    p.add_argument("--spread-points", type=int, default=None,
+                   help="fixed spread; default is each M1 bar's recorded spread")
+    p.add_argument("--commission-per-lot", type=float, default=0.0, help="per lot, per side, account currency")
+    p.add_argument("--slippage-points", type=int, default=0, help="against you on every fill")
+    p.add_argument("--balance", type=float, default=10_000.0)
+    p.add_argument("--leverage", type=int, default=200)
+    p.add_argument("--windows", type=int, default=1, help="walk-forward: split the period into N windows")
+    p.add_argument("--parameters", help="parameter profile JSON (default: M36.1 parity)")
+    p.add_argument("--output", default="reports/backtest")
+    p.set_defaults(func=cmd_backtest)
     args = parser.parse_args(argv)
     setup_logging()
     return int(args.func(args))

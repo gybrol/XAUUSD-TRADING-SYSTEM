@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.6.0 - Phase 6: backtesting
+
+Added
+* `xauusd-bot download --from --to --output`: copies all nine timeframes plus 600 warm-up bars from the MT5
+  terminal to `<SYMBOL>_<TF>.csv`, and the symbol's digits, point, volume limits and contract size to
+  `<SYMBOL>_spec.json`.
+* `xauusd-bot backtest --data --from --to [--spread-points] [--commission-per-lot] [--slippage-points] [--balance]
+  [--leverage] [--windows N] [--parameters] --output`: replays M1 history through the live engine (FULL_AUTO, in
+  memory) on a simulated broker and writes `report.md`, `summary.json`, `trades.csv`, `equity.csv`, `setups.csv`.
+* CSV loader for this project's files and MT5 *Export Bars* files; missing timeframes are aggregated from M1.
+* Simulated broker: bid/ask fills with slippage, invalid-stop and margin rejections, SL/TP on M1 high/low (sell
+  side on ask), gap fills at the open, SL assumed when SL and TP share one bar (counted as ambiguous), commission
+  per side, open positions closed at the end (counted).
+* Report: return, max equity drawdown, win rate, profit factor, expectancy, average R, exit reasons, trades by
+  timeframe, every fully confirmed setup with the reason it was not traded, parameters changed from M36.1,
+  known differences from live trading.
+* Walk-forward over N consecutive windows with fixed parameters (no optimisation).
+* `Engine(light=True)`: same trading pipeline without snapshot, chart, performance or candle-validation work.
+* 24 new unit tests (224 in total), including a full trade through the real engine on crafted M1 history and the
+  D11 spread block.
+
+Notes
+* The first crafted history could not trade: an M1 bar showed the PDH sweep first, so the M5 sweep was suppressed
+  and only an M1 setup (never executable) existed. This is M36.1 behaviour (defect D2) and was not changed; the
+  test history splits the sweep so that no single M1 bar sweeps the level.
+* On random-walk synthetic data the strategy produced confirmed setups but no trades (most failed the
+  reward/risk minimum). Real XAUUSDm history is needed for meaningful results.
+
 ## 0.5.0 - Phase 5: dashboards (chart, alerts, performance)
 
 Added
