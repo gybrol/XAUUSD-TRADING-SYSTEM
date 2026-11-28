@@ -84,7 +84,8 @@ def cmd_engine(args: argparse.Namespace) -> int:
         _start_api(settings, repo)
     engine = Engine(params, _provider(settings, params, args.synthetic, args.paper), repo,
                     str(settings.parameters_file or PARITY_PROFILE), data_dir=settings.db_path.parent,
-                    mode=mode, approval_timeout_seconds=settings.approval_timeout_seconds)
+                    mode=mode, approval_timeout_seconds=settings.approval_timeout_seconds,
+                    allow_setup_reentry=settings.allow_setup_reentry)
     stop = threading.Event()
     try:
         engine.run_forever(stop)

@@ -185,7 +185,8 @@ class MT5Provider:
             return None if self._failed() else []
         return [DealInfo(int(x.ticket), str(x.symbol), int(x.magic), int(x.type), int(x.entry), float(x.profit),
                          float(x.swap), float(x.commission), float(getattr(x, "fee", 0.0)), float(x.volume),
-                         float(x.price), int(x.time), int(x.order), str(x.comment)) for x in raw]
+                         float(x.price), int(x.time), int(x.order), str(x.comment),
+                         int(getattr(x, "position_id", 0)), int(getattr(x, "reason", 0))) for x in raw]
 
     def _failed(self) -> bool:
         """MT5 returns None both for errors and, on some builds, for 'nothing found' (error code 1)."""

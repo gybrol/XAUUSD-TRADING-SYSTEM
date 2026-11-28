@@ -271,6 +271,12 @@ class DealInfo:
     time: int = 0
     order: int = 0
     comment: str = ""
+    position_id: int = 0
+    reason: int = 0  # DEAL_REASON_*: 0 client, 1 mobile, 2 web, 3 expert, 4 SL, 5 TP, 6 stop out
 
     def to_dict(self) -> dict:
         return {k: getattr(self, k) for k in self.__slots__}
+
+
+DEAL_REASON_NAMES = {0: "CLIENT", 1: "MOBILE", 2: "WEB", 3: "EXPERT", 4: "SL", 5: "TP", 6: "STOP OUT",
+                     7: "ROLLOVER", 8: "VMARGIN", 9: "SPLIT"}

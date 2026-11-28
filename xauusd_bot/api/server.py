@@ -20,6 +20,8 @@ from fastapi import FastAPI, Header, HTTPException, Query
 from pydantic import BaseModel
 
 from .. import PHASE, __version__
+from ..audit.alerts import CATEGORIES as ALERT_CATEGORIES
+from ..audit.alerts import alerts_from_events
 from ..database.repository import COMMAND_KINDS, Repository
 
 
@@ -60,6 +62,22 @@ def create_app(repo: Repository, api_token: str | None = None) -> FastAPI:
         search: str | None = None,
     ) -> list[dict[str, Any]]:
         return repo.events(limit=limit, category=category, search=search)
+
+    @app.get("/api/alerts")
+    def alerts(after_id: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=500)) -> list[dict[str, Any]]:
+        """Alert-worthy events newer than ``after_id``, oldest first (see audit/alerts.py)."""
+        return alerts_from_events(repo.events_after(after_id, ALERT_CATEGORIES, limit * 4))[-limit:]
+
+    @app.get("/api/chart")
+    def chart(tf: str = "M5", bars: int = Query(120, ge=10, le=300)) -> dict[str, Any]:
+        """Candles for the chart: [time, open, high, low, close], oldest first; the last one is forming."""
+        data = repo.latest_chart()
+        if data is None:
+            raise HTTPException(status_code=503, detail="No chart data yet: is the engine running?")
+        candles = data["timeframes"].get(tf.upper())
+        if candles is None:
+            raise HTTPException(status_code=404, detail=f"chart timeframes: {sorted(data['timeframes'])}")
+        return {"timeframe": tf.upper(), "snapshot_id": data["snapshot_id"], "candles": candles[-bars:]}
 
     @app.post("/api/commands")
     def post_command(cmd: Command, x_api_token: str | None = Header(default=None)) -> dict[str, Any]:
