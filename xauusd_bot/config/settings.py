@@ -19,6 +19,13 @@ Environment variables (all optional):
   XLS_ALLOW_SETUP_REENTRY  true = M36.1 behaviour: the same setup may be traded again after its first
                         trade has closed. Default false: one order per setup ID.
   XLS_API_TOKEN         if set, approve/reject/pause/resume calls must send it in the X-API-Token header
+  XLS_ENV_FILE          settings file read at start-up, default xls.env in the working folder
+  XLS_BACKUP_DIR        database backups, default data/backups
+  XLS_BACKUP_KEEP_DAYS  backups older than this are deleted (the newest is always kept), default 14
+  XLS_BACKUP_EVERY_HOURS  service backup interval, default 24
+  XLS_WATCHDOG_SECONDS  the service restarts an engine whose snapshot is older than this, default 120
+  XLS_TELEGRAM_BOT_TOKEN, XLS_TELEGRAM_CHAT_ID  optional: send alerts to Telegram (both needed)
+  XLS_TELEGRAM_SEVERITIES  comma list, default CRITICAL,ACTION,WARNING,SUCCESS
 
 Sending any order needs all of: XLS_TRADING_MODE = MANUAL_APPROVAL or FULL_AUTO,
 enable_auto_trading = true in the strategy profile (InpEnableAutoTrading, default false),
@@ -49,6 +56,13 @@ class AppSettings(BaseModel):
     approval_timeout_seconds: int = 60
     api_token: str | None = None
     allow_setup_reentry: bool = False
+    backup_dir: Path = Path("data/backups")
+    backup_keep_days: int = 14
+    backup_every_hours: float = 24.0
+    watchdog_seconds: int = 120
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
+    telegram_severities: tuple[str, ...] = ("CRITICAL", "ACTION", "WARNING", "SUCCESS")
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "AppSettings":
@@ -73,11 +87,24 @@ class AppSettings(BaseModel):
             approval_timeout_seconds=int(get("XLS_APPROVAL_TIMEOUT_SECONDS") or 60),
             api_token=get("XLS_API_TOKEN"),
             allow_setup_reentry=(get("XLS_ALLOW_SETUP_REENTRY") or "false").lower() in ("1", "true", "yes", "on"),
+            backup_dir=Path(get("XLS_BACKUP_DIR") or "data/backups"),
+            backup_keep_days=int(get("XLS_BACKUP_KEEP_DAYS") or 14),
+            backup_every_hours=float(get("XLS_BACKUP_EVERY_HOURS") or 24),
+            watchdog_seconds=int(get("XLS_WATCHDOG_SECONDS") or 120),
+            telegram_bot_token=get("XLS_TELEGRAM_BOT_TOKEN"),
+            telegram_chat_id=get("XLS_TELEGRAM_CHAT_ID"),
+            telegram_severities=tuple(x.strip().upper() for x in (get("XLS_TELEGRAM_SEVERITIES") or
+                                      "CRITICAL,ACTION,WARNING,SUCCESS").split(",") if x.strip()),
         )
+
+    @property
+    def data_dir(self) -> Path:
+        return self.db_path.parent
 
     def redacted(self) -> dict:
         """Settings safe to log or display (password removed)."""
         d = self.model_dump(mode="json")
         d["mt5_password"] = "***" if self.mt5_password else None
         d["api_token"] = "***" if self.api_token else None
+        d["telegram_bot_token"] = "***" if self.telegram_bot_token else None
         return d

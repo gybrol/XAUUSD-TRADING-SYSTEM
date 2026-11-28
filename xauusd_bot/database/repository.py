@@ -200,6 +200,11 @@ class Repository:
         return None if row is None else {"snapshot_id": row["snapshot_id"], "timeframes": json.loads(row["body"])}
 
     # Control flags ------------------------------------------------------
+    def max_event_id(self) -> int:
+        with self._lock:
+            row = self._db.execute("SELECT MAX(id) FROM events").fetchone()
+        return int(row[0] or 0)
+
     def get_flag(self, key: str, default: str = "") -> str:
         with self._lock:
             row = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()

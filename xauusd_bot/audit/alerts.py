@@ -31,6 +31,11 @@ RULES: dict[tuple[str, str], tuple[str, str]] = {
     ("SYSTEM", "ENGINE_STOP"): (WARNING, "Engine stopped"),
     ("EXECUTION", "COMMAND_PAUSE_DONE"): (WARNING, "Trading paused"),
     ("EXECUTION", "COMMAND_RESUME_DONE"): (INFO, "Trading resumed"),
+    ("SERVICE", "WATCHDOG_RESTART"): (CRITICAL, "Engine hung - restarted by the service"),
+    ("SERVICE", "ENGINE_EXITED"): (CRITICAL, "Engine process ended - service will restart it"),
+    ("SERVICE", "BACKUP_FAILED"): (WARNING, "Database backup failed"),
+    ("SERVICE", "SERVICE_START"): (INFO, "Service started"),
+    ("SERVICE", "SERVICE_STOP"): (WARNING, "Service stopping"),
 }
 CATEGORIES = sorted({c for c, _ in RULES} | {"SETUP"})
 

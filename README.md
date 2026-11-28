@@ -133,7 +133,18 @@ prices inside a minute are unknown, so when SL and TP are both inside one M1 bar
 flagged; spread is fixed or per M1 bar; no swap; profit and margin use the saved contract size and the leverage you
 give. `enable_auto_trading` is switched on inside the simulation only.
 
-Not yet included (later phase): VPS service setup (Phase 7).
+### Phase 7 additions (Windows VPS service)
+
+| Part | Source |
+|---|---|
+| `xls.env` settings file (environment variables still win), template `xls.env.example` | `service/envfile.py` |
+| `xauusd-bot service`: engine supervisor with restart and growing pause, hung-engine watchdog, clean stop, backups, status file | `service/supervisor.py` |
+| One engine per database (OS file lock), so two copies can never trade the same setup | `service/instance_lock.py` |
+| `xauusd-bot health` (exit 0 / 1 / 2), `xauusd-bot backup`, `xauusd-bot stop` | `service/health.py`, `backup.py` |
+| Optional Telegram alerts using the dashboard alert rules | `service/notify.py` |
+| PowerShell install, Task Scheduler registration, start, stop, status, uninstall | `deploy/windows/*.ps1` |
+
+Step-by-step VPS guide: [`docs/VPS_SETUP.md`](docs/VPS_SETUP.md).
 
 ## Requirements
 
@@ -166,7 +177,10 @@ $env:XLS_MT5_PATH = "C:\Program Files\MetaTrader 5 EXNESS\terminal64.exe"   # if
 # $env:XLS_MT5_LOGIN = "12345678"; $env:XLS_MT5_PASSWORD = "..."; $env:XLS_MT5_SERVER = "Exness-MT5Trial"
 ```
 
-Never commit passwords. `.env` files are git-ignored.
+On the VPS, put these settings in `xls.env` in the project folder instead (see `xls.env.example`): scheduled tasks
+do not see PowerShell variables. Variables set in Windows still win over the file.
+
+Never commit passwords. `xls.env` and `.env` files are git-ignored.
 
 ## Run
 

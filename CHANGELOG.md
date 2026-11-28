@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.7.0 - Phase 7: Windows VPS service
+
+Added
+* `xls.env` settings file, read at start-up by every command (environment variables win); `xls.env.example`
+  with the safe defaults. New settings: `XLS_ENV_FILE`, `XLS_BACKUP_DIR`, `XLS_BACKUP_KEEP_DAYS`,
+  `XLS_BACKUP_EVERY_HOURS`, `XLS_WATCHDOG_SECONDS`, `XLS_TELEGRAM_BOT_TOKEN`, `XLS_TELEGRAM_CHAT_ID`,
+  `XLS_TELEGRAM_SEVERITIES`.
+* `xauusd-bot service`: runs the engine as a child process; restarts it after 5 s doubling to 5 min (reset after
+  10 min of running); restarts an engine whose snapshot is older than the watchdog limit; stops it cleanly through
+  `engine.stop`; backs up the database on schedule; writes `data/service_status.json`; logs `SERVICE` events.
+* Engine and service each take an OS file lock: a second engine on the same database exits with code 3.
+* `xauusd-bot stop [--wait N]`, `xauusd-bot health [--json]` (exit 0 OK, 1 warning, 2 critical),
+  `xauusd-bot backup` (SQLite online backup, pruning that always keeps the newest copy).
+* Optional Telegram alerts (off unless token and chat ID are set), rate-limited, no history replay, retried on
+  failure, token kept out of logs.
+* New alerts: engine restarted by the watchdog, engine process ended, backup failed, service start / stop.
+* `deploy/windows/`: `install.ps1`, `register_tasks.ps1` (Task Scheduler at logon, restart on failure),
+  `start.ps1`, `stop.ps1`, `status.ps1`, `uninstall.ps1`. `docs/VPS_SETUP.md`.
+* 29 new unit tests (253 in total).
+
+Not tested here: the PowerShell scripts and the Windows file lock (no Windows or PowerShell in this
+environment). The supervisor itself was run here on synthetic data: an engine killed with SIGKILL was
+restarted after 5 s, a second service and a second engine refused to start, and `xauusd-bot stop` stopped both
+cleanly.
+
 ## 0.6.0 - Phase 6: backtesting
 
 Added

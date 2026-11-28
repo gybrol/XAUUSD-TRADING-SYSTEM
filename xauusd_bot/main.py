@@ -7,6 +7,13 @@
   xauusd-bot check [--synthetic]               one-shot Phase 1 acceptance check (JSON report)
   xauusd-bot download --from D --to D          copy history from the MT5 terminal to CSV files
   xauusd-bot backtest --from D --to D          replay CSV history through the engine (simulated broker)
+  xauusd-bot service                           VPS: run the engine under the supervisor (restart, watchdog, backups)
+  xauusd-bot stop                              ask a running service to stop cleanly
+  xauusd-bot health [--json]                   is the bot running and connected? exit 0 OK, 1 warning, 2 critical
+  xauusd-bot backup                            back up the database now
+
+Settings come from environment variables and, for anything not set there, from xls.env
+in the working folder (or the file named by XLS_ENV_FILE).
 """
 
 from __future__ import annotations
@@ -27,6 +34,9 @@ from . import PHASE, __version__
 from .config.settings import AppSettings
 from .config.trading_parameters import PARITY_PROFILE, changed_from_defaults, load_parameters
 from .core.models import ALL_TIMEFRAMES
+from .service.envfile import load_env_file
+from .service.instance_lock import AlreadyRunning, InstanceLock
+from .service.supervisor import ENGINE_STOP
 
 log = logging.getLogger("xauusd_bot")
 
@@ -80,6 +90,12 @@ def cmd_engine(args: argparse.Namespace) -> int:
     if args.paper and not args.synthetic:
         log.error("--paper only works with --synthetic")
         return 2
+    lock = InstanceLock(settings.data_dir / "engine.lock")
+    try:
+        lock.acquire()
+    except AlreadyRunning as exc:
+        log.error("Another engine is already using %s: %s", settings.db_path, exc)
+        return 3
     repo = Repository(settings.db_path)
     log.info("Settings: %s", settings.redacted())
     if not args.no_api:
@@ -89,11 +105,25 @@ def cmd_engine(args: argparse.Namespace) -> int:
                     mode=mode, approval_timeout_seconds=settings.approval_timeout_seconds,
                     allow_setup_reentry=settings.allow_setup_reentry)
     stop = threading.Event()
+    threading.Thread(target=_watch_stop_file, args=(settings.data_dir / ENGINE_STOP, stop), name="stop-file",
+                     daemon=True).start()
     try:
         engine.run_forever(stop)
     except KeyboardInterrupt:
         stop.set()
+    finally:
+        lock.release()
     return 0
+
+
+def _watch_stop_file(path: Path, stop: threading.Event, every: float = 1.0) -> None:
+    """The service asks the engine to stop by creating ``engine.stop``; the current cycle finishes first."""
+    while not stop.is_set():
+        if path.exists():
+            log.info("Stop requested by the service")
+            stop.set()
+            return
+        stop.wait(every)
 
 
 def cmd_api(_: argparse.Namespace) -> int:
@@ -309,6 +339,86 @@ def _run_backtest_cli(args, params, data, built, cfg, start, end, out, progress)
     return 0
 
 
+def cmd_service(args: argparse.Namespace) -> int:
+    from .database.repository import Repository
+    from .service.notify import AlertNotifier, telegram_sender
+    from .service.supervisor import Supervisor, spawn_engine
+
+    settings = AppSettings.from_env()
+    lock = InstanceLock(settings.data_dir / "service.lock")
+    try:
+        lock.acquire()
+    except AlreadyRunning as exc:
+        log.error("The service is already running: %s", exc)
+        return 3
+    repo = Repository(settings.db_path)
+    notifier = None
+    if settings.telegram_bot_token and settings.telegram_chat_id:
+        notifier = AlertNotifier(repo, telegram_sender(settings.telegram_bot_token, settings.telegram_chat_id),
+                                 settings.telegram_severities)
+        log.info("Telegram alerts on (%s)", ", ".join(settings.telegram_severities))
+    extra = (["--no-api"] if args.no_api else []) + (["--synthetic"] if args.synthetic else []) + \
+        (["--paper"] if args.paper else [])
+    try:
+        return Supervisor(settings, repo, lambda: spawn_engine(extra), notifier=notifier).run()
+    finally:
+        lock.release()
+
+
+def cmd_stop(args: argparse.Namespace) -> int:
+    from .service.supervisor import read_status, request_stop
+
+    settings = AppSettings.from_env()
+    path = request_stop(settings.data_dir)
+    print(f"Stop requested ({path}).")
+    if not args.wait:
+        return 0
+    deadline = time.monotonic() + args.wait
+    while time.monotonic() < deadline:
+        status = read_status(settings.data_dir)
+        if not path.exists() and (status is None or not status.get("running")):
+            print("Service stopped.")
+            return 0
+        time.sleep(1)
+    print("The service has not confirmed the stop yet. Is it running? See `xauusd-bot health`.")
+    return 1
+
+
+def cmd_health(args: argparse.Namespace) -> int:
+    from .database.repository import Repository
+    from .service.health import as_json, as_text, exit_code, health_report
+    from .service.supervisor import read_status
+
+    settings = AppSettings.from_env()
+    if not settings.db_path.exists():
+        print(f"No database at {settings.db_path}: the engine has not run here (check XLS_DB_PATH / xls.env).")
+        return 2
+    report = health_report(settings, Repository(settings.db_path))
+    report["service"] = read_status(settings.data_dir)
+    if args.json:
+        print(as_json(report))
+    else:
+        print(as_text(report))
+        svc = report["service"]
+        if svc:
+            print(f"  service  running={svc.get('running')} heartbeat {svc.get('heartbeat_utc')} restarts "
+                  f"{svc.get('restarts')} last backup {svc.get('last_backup_utc')}")
+        else:
+            print("  service  no status file (not running as a service)")
+    return exit_code(report)
+
+
+def cmd_backup(_: argparse.Namespace) -> int:
+    from .service.backup import backup_database
+
+    settings = AppSettings.from_env()
+    if not settings.db_path.exists():
+        print(f"No database at {settings.db_path}.")
+        return 2
+    print(f"Backed up to {backup_database(settings.db_path, settings.backup_dir, settings.backup_keep_days)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="xauusd-bot", description=f"XAUUSD bot {__version__} - {PHASE}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -344,8 +454,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--parameters", help="parameter profile JSON (default: M36.1 parity)")
     p.add_argument("--output", default="reports/backtest")
     p.set_defaults(func=cmd_backtest)
+    p = sub.add_parser("service", help="VPS: keep the engine running (restart, watchdog, backups, alerts)")
+    p.add_argument("--no-api", action="store_true", help="do not start the local API in the engine")
+    p.add_argument("--synthetic", action="store_true", help="trial run on generated data (no MT5)")
+    p.add_argument("--paper", action="store_true", help="with --synthetic: fill orders in memory")
+    p.set_defaults(func=cmd_service)
+    p = sub.add_parser("stop", help="ask the running service to stop cleanly")
+    p.add_argument("--wait", type=int, default=0, help="seconds to wait for the service to confirm")
+    p.set_defaults(func=cmd_stop)
+    p = sub.add_parser("health", help="health check; exit 0 OK, 1 warning, 2 critical")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_health)
+    sub.add_parser("backup", help="back up the database now").set_defaults(func=cmd_backup)
     args = parser.parse_args(argv)
+    applied = load_env_file()
     setup_logging()
+    if applied:
+        log.info("Settings file: %s", ", ".join(applied))
     return int(args.func(args))
 
 
