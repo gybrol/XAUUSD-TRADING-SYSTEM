@@ -108,7 +108,32 @@ pins each one. Fixes will come as separate switches, each approved by you, off b
 New events: `RISK DAILY_GUARD_BLOCKED` / `DAILY_GUARD_CLEARED` when the daily guard changes state. The engine re-reads
 30 days of deal history once a minute and right after each of its own orders.
 
-Not yet included (later phases): historical replay and backtesting (Phase 6), VPS service setup (Phase 7).
+### Phase 6 additions (backtesting)
+
+The backtester replays history minute by minute through the **same engine** that trades live (strategy, quality
+engine, risk engine and executor in FULL_AUTO), with a simulated broker in place of MT5. Nothing in the strategy is
+re-implemented for the backtest.
+
+| Part | Source |
+|---|---|
+| History: download from the MT5 terminal, or load CSV files (this project's format or MT5 *Export Bars*); missing timeframes are built from M1 | `backtesting/historical_data.py` |
+| Replay: one engine cycle per M1 bar, forming candles built only from prices already seen | `backtesting/replay.py` |
+| Simulated broker: fills at bid/ask plus slippage, SL/TP on M1 high/low, gaps, commission, margin | `backtesting/simulator.py` |
+| Runner, report (`report.md`, `summary.json`, `trades.csv`, `equity.csv`, `setups.csv`), walk-forward | `backtesting/runner.py`, `report.py`, `walk_forward.py` |
+
+Every confirmed setup is listed in `setups.csv` with the reason it was or was not traded, so blocks such as
+`SPREAD LIMIT EXCEEDED` (defect D11: XAUUSDm spreads of about 160 points are above M36.1's 100-point limit) and the
+M1-only setups caused by cross-timeframe sweep suppression (defect D2) show up in the numbers instead of hiding.
+
+Walk-forward splits the period into consecutive windows and runs each one with the **same fixed parameters**. It
+measures consistency across time. It does not optimise anything; a parameter search would need your approval.
+
+Known differences from live trading (also printed in every report): one cycle per minute instead of per second;
+prices inside a minute are unknown, so when SL and TP are both inside one M1 bar the SL is assumed and the trade is
+flagged; spread is fixed or per M1 bar; no swap; profit and margin use the saved contract size and the leverage you
+give. `enable_auto_trading` is switched on inside the simulation only.
+
+Not yet included (later phase): VPS service setup (Phase 7).
 
 ## Requirements
 
@@ -156,6 +181,25 @@ xauusd-bot desktop       # 3. desktop dashboard
 No MT5 available yet? `xauusd-bot engine --synthetic` runs on generated prices so you can try the dashboards.
 Both dashboards then show a red **SYNTHETIC DATA** banner. Add `--paper` to let the trading pipeline fill orders in
 memory (synthetic prices do not move, so setups are rare there; the unit tests drive the full trade path).
+
+### Backtesting
+
+```powershell
+# 1. copy history from the running MT5 terminal (server time). M1 depth is limited by
+#    Tools > Options > Charts > Max bars in chart: raise it (e.g. Unlimited) before downloading.
+xauusd-bot download --from 2026-06-01 --to 2026-11-27 --output data\history
+
+# 2. replay it (default spread: each M1 bar's recorded spread, as stored by MT5)
+xauusd-bot backtest --data data\history --from 2026-07-01 --to 2026-11-27 --output reports\m36_parity
+
+# options: --spread-points 160  --commission-per-lot 3.5  --slippage-points 20  --balance 10000
+#          --leverage 200  --windows 4 (walk-forward)  --parameters my_profile.json
+```
+
+Keep about two weeks of history before `--from` for warm-up (the strategy reads 500 bars per timeframe; on H4 that
+is about four months, and missing older bars only make the higher-timeframe levels less complete). Speed is about
+5 seconds per trading day of M1 data on one core. Open `report.md` first; `setups.csv` explains every setup that
+did not trade.
 
 ### Enabling demo orders (only for the Phase 4 acceptance tests)
 

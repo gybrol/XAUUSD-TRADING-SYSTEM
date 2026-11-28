@@ -61,12 +61,16 @@ class Engine:
         mode: TradingMode = TradingMode.SIGNAL_ONLY,
         approval_timeout_seconds: int = 60,
         allow_setup_reentry: bool = False,
+        light: bool = False,
     ):
+        """``light=True`` (backtests): same trading pipeline, but no snapshot, chart, performance
+        or candle-validation work, which only feed the dashboards."""
         self.params = params
         self.provider = provider
         self.repo = repo
         self.events = EventLogger(repo, params.print_events)
-        self.scanner = TimeframeScanner(params)
+        self.light = light
+        self.scanner = TimeframeScanner(params, validate=not light)
         self.parameters_source = parameters_source
         self.levels: list[LiquidityLevel] = []
         self.last_level_build = 0
@@ -126,7 +130,7 @@ class Engine:
         if not self._started:
             self.start()
         connected = self._connection_ok()
-        snapshot = self._base_snapshot(connected)
+        snapshot = self._light_snapshot() if self.light else self._base_snapshot(connected)
         if not connected:
             self._publish(snapshot)
             return snapshot
@@ -173,6 +177,8 @@ class Engine:
 
         # 7. exposure audit, from a fresh read after any execution
         snapshot["exposure"] = self._exposure_part(server_now)
+        if self.light:
+            return snapshot
         snapshot["daily_guard"] = risk_inputs.daily_guard().to_dict() if risk_inputs else None
         if risk_inputs:
             self._audit_daily_guard(risk_inputs.daily_guard(), server_now)
@@ -280,6 +286,11 @@ class Engine:
                 self._last_validation[tf.value] = list(issues)
 
     # ------------------------------------------------------------------
+    def _light_snapshot(self) -> dict[str, Any]:
+        self.snapshot_id += 1
+        self._account, self._terminal = self.provider.account(), self.provider.terminal()
+        return {"snapshot_id": self.snapshot_id}
+
     def _base_snapshot(self, connected: bool) -> dict[str, Any]:
         self.snapshot_id += 1
         terminal = self.provider.terminal() if connected else None
