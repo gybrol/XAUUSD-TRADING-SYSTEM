@@ -18,7 +18,7 @@ Added
   known differences from live trading.
 * Walk-forward over N consecutive windows with fixed parameters (no optimisation).
 * `Engine(light=True)`: same trading pipeline without snapshot, chart, performance or candle-validation work.
-* 25 new unit tests (225 in total), including a full trade through the real engine on crafted M1 history and the
+* 24 new unit tests (224 in total), including a full trade through the real engine on crafted M1 history and the
   D11 spread block.
 
 Notes
