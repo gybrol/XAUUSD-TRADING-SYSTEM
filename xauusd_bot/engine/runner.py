@@ -25,7 +25,7 @@ from typing import Any
 
 from .. import PHASE, REFERENCE_EA, __version__
 from ..audit.event_logger import EventLogger
-from ..audit.performance import closed_trades, performance
+from ..audit.performance import closed_trades, performance, breakdown, trade_context
 from ..config.defect_fixes import NONE, DefectFixes
 from ..config.trading_parameters import M36Parameters, changed_from_defaults
 from ..core.clock import ServerOffset, format_server, measure_server_offset, server_day_start
@@ -224,8 +224,11 @@ class Engine:
             return self._performance
         trades = closed_trades(deals, self.provider.symbol, self.params.magic_number)
         perf = performance(trades, server_day_start(server_now))
-        self._performance = {"days": HISTORY_DAYS, "summary": perf.to_dict(),
-                             "trades": [t.to_dict() for t in reversed(trades[-50:])]}
+        ctx = trade_context(self.repo.accepted_orders())
+        self._performance = {"days": HISTORY_DAYS, "summary": perf.to_dict(), "breakdown": breakdown(trades, ctx),
+                             "trades": [t.to_dict() | {k: ctx.get(t.position_id, {}).get(k) for k in
+                                                       ("setup_id", "source")}
+                                        for t in reversed(trades[-50:])]}
         self._history_read_at = server_now
         return self._performance
 

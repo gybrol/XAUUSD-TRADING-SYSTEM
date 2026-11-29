@@ -273,6 +273,17 @@ class Repository:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def accepted_orders(self) -> list[dict]:
+        """Every order the broker accepted, oldest first, with its request (for trade analytics)."""
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM orders WHERE status='ACCEPTED' ORDER BY id").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["request"] = json.loads(d["request"]) if d["request"] else {}
+            out.append(d)
+        return out
+
     def recent_orders(self, limit: int = 20) -> list[dict]:
         with self._lock:
             rows = self._db.execute("SELECT * FROM orders ORDER BY id DESC LIMIT ?", (limit,)).fetchall()

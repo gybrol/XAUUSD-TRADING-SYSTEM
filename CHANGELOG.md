@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.10.0 - Phase 10: performance by side, timeframe and liquidity source
+
+Added
+* `audit/performance.py`: `source_group`, `trade_context` and `breakdown`. Closed trades are grouped overall,
+  by side, by entry timeframe and by liquidity source, each with trades, wins, win rate, net, profit factor,
+  average R and average planned reward/risk (brief part 16).
+* The executor stores `planned_risk_money` and `planned_reward_risk` in the order record it keeps (the request
+  sent to the broker is unchanged). `Repository.accepted_orders()` reads them back.
+* The engine snapshot's performance part has a `breakdown`, and each recent trade carries its `setup_id` and
+  `source`. Both dashboards show a breakdown table and a Source column in the trade list.
+* Backtest `summary.json` has `breakdown`; `report.md` has a "Long/short, timeframe and liquidity source" table.
+* 8 new unit tests and one extended (311 in total).
+
+Not estimated
+* R needs the planned risk. A trade without it (no matching order of this bot, or an order stored before
+  0.10.0) shows `-` for R and planned RR and is grouped under source "Unknown". The number of trades with a
+  known R is shown next to the average.
+
+No strategy change. Trading defaults unchanged (auto trading off, demo only).
+
 ## 0.9.0 - Phase 9: M36.1 defect switches (all off by default)
 
 Added

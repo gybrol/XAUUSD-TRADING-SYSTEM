@@ -20,7 +20,9 @@ from xauusd_bot.dashboard.client import (
     SETUP_COLUMNS,
     STALE_AFTER_SECONDS,
     SWEEP_COLUMNS,
+    BREAKDOWN_COLUMNS,
     alert_text,
+    breakdown_rows,
     analysis_rows,
     approve_payload,
     exposure_rows,
@@ -204,6 +206,12 @@ def view_performance(snap: dict, digits: int) -> None:
             st.write("No closed trades yet.")
         else:
             st.altair_chart(chart, width="stretch")
+    brows = breakdown_rows(perf.get("breakdown"))
+    if brows:
+        st.subheader("Long/short, timeframe and liquidity source")
+        st.caption("R = net result / risk planned at entry. Planned RR = reward/risk at entry. "
+                   "'-' = not known (e.g. trades opened before this version).")
+        st.dataframe(pd.DataFrame(brows, columns=BREAKDOWN_COLUMNS), hide_index=True, width="stretch")
     rows = trade_rows(snap)
     if rows:
         st.dataframe(pd.DataFrame(rows, columns=TRADE_COLUMNS), hide_index=True, width="stretch")

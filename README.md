@@ -160,6 +160,15 @@ Switches for defects D2, D3, D4 and D5, **all off by default** (off = exact M36.
 parity reports list them. Source: `config/defect_fixes.py`. What each one changes, and how they interact:
 [`docs/DEFECT_SWITCHES.md`](docs/DEFECT_SWITCHES.md).
 
+### Phase 10 additions (performance breakdowns)
+
+The Performance view of both dashboards, and every backtest report, now break the bot's closed trades down
+by **side (long/short)**, **entry timeframe** and **liquidity source** (previous day, Asian session, H1 swing,
+M15 swing). Each row shows trades, win rate, net, profit factor, **average R** (net result / risk planned at
+entry) and **average planned reward/risk**. The executor now stores the planned risk and reward/risk with
+each order so these are exact, never estimated; trades with no stored plan (e.g. opened by an older version)
+show `-` for R and are counted as "Unknown" source. Source: `audit/performance.py` (`breakdown`).
+
 ## Requirements
 
 * Windows 10/11 or Windows Server (the `MetaTrader5` Python package is Windows-only)

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..audit.performance import closed_trades, performance
+from ..audit.performance import breakdown, closed_trades, performance, trade_context
 from .runner import KNOWN_DIFFERENCES, BacktestResult
 
 
@@ -51,6 +51,7 @@ def summarize(r: BacktestResult, magic: int) -> dict[str, Any]:
             "exit_reasons": dict(Counter(t.exit_reason for t in trades)),
             "by_timeframe": dict(Counter(t.comment.replace("XLS M36 ", "") for t in trades)),
         },
+        "breakdown": breakdown(trades, trade_context([o for o in r.order_results if o["status"] == "ACCEPTED"])),
         "setups": {"fully_confirmed": len(setups), "outcomes": dict(outcomes.most_common())},
         "orders": dict(Counter(o["status"] for o in r.order_results)),
         "lifecycle_events": dict(r.lifecycle_events),
@@ -95,6 +96,18 @@ def write_report(r: BacktestResult, magic: int, out_dir: Path) -> dict[str, Any]
     return s
 
 
+def _breakdown_lines(b: dict[str, Any]) -> list[str]:
+    def line(group: str, value: str, g: dict[str, Any]) -> str:
+        def f(x: Any) -> str:
+            return "-" if x is None else f"{x}"
+        return (f"| {group} | {value} | {g['trades']} | {g['win_rate']:.1f} % | {g['net']:,.2f} | "
+                f"{f(g['profit_factor'])} | {f(g['average_r'])} | {f(g['average_planned_rr'])} |")
+    out = [line("All", "All trades", b["overall"])]
+    for key, label in (("side", "Side"), ("timeframe", "Timeframe"), ("source", "Liquidity source")):
+        out += [line(label, v, g) for v, g in b[key].items()]
+    return out
+
+
 def markdown(s: dict[str, Any]) -> str:
     t, a, p = s["trades"], s["account"], s["period"]
     pf = "-" if t["profit_factor"] is None else t["profit_factor"]
@@ -114,6 +127,14 @@ def markdown(s: dict[str, Any]) -> str:
         f"| Exit reasons | {t['exit_reasons']} |",
         f"| SL and TP inside one M1 bar (SL assumed) | {t['ambiguous_sl_tp_bars']} |",
         f"| Closed at end of test | {t['closed_at_end_of_test']} |",
+        "",
+        "## Long/short, timeframe and liquidity source",
+        "",
+        "R = net result / risk planned at entry; planned RR = reward/risk at entry.",
+        "",
+        "| Group | Value | Trades | Win rate | Net | Profit factor | Average R | Average planned RR |",
+        "|---|---|---|---|---|---|---|---|",
+        *_breakdown_lines(s["breakdown"]),
         "",
         f"## Fully confirmed setups: {s['setups']['fully_confirmed']}",
         "",
