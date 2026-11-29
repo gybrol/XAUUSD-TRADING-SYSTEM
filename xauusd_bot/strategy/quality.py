@@ -27,7 +27,7 @@ from ..core.models import ALL_TIMEFRAMES, Timeframe
 from .analysis import TFAnalysis, calculate_atr, htf_directional_priority
 from .lifecycle import ENTRY_TIMEFRAMES, PHASE_REJECTION_CONFIRMED, RiskPreview
 from .market_view import MarketView
-from .sweeps import SweepEvent
+from .sweeps import SweepEvent, source_points
 
 QUALITY_AUDIT_COUNT = 6  # line 189
 
@@ -71,16 +71,7 @@ class QualityContext:
     # Individual categories ---------------------------------------------
     def liquidity_points(self, tf: Timeframe) -> int:
         """LiquidityQualityPoints (2240-2248): substring match on the source level name."""
-        source = self.analysis[tf].candidate_source_level
-        if "PDH" in source or "PDL" in source:
-            return 15
-        if "ASIAN" in source:
-            return 13
-        if "H1 SWING" in source:
-            return 11
-        if "M15 SWING" in source:
-            return 8
-        return 0
+        return source_points(self.analysis[tf].candidate_source_level)
 
     def sweep_points(self, tf: Timeframe) -> int:
         """SweepQualityPoints (2250-2283): first event with the candidate's sweep ID."""

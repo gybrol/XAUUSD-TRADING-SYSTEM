@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.9.0 - Phase 9: M36.1 defect switches (all off by default)
+
+Added
+* `config/defect_fixes.py`: `DefectFixes` with four switches, read from a `[defect_fixes]` section of the profile
+  (the parity profile lists them, all false). Kept apart from `M36Parameters`, which still holds exactly
+  M36.1's 42 inputs.
+  * `d2_m1_does_not_suppress_entry_timeframes`: an M1 sweep no longer suppresses the same excursion on
+    M5/M15/M30/H1.
+  * `d3_fvg_checks_after_rejection`: FVG expiry and far-edge close still checked after rejection.
+  * `d4_no_recreate_after_invalidation`: an ended candidate is not recreated from the same sweep.
+  * `d5_strongest_sweep_source`: strongest swept level wins within one candle; colliding sweep IDs get
+    `@price`.
+* The engine logs `DEFECT_FIXES_ON` (warning) and shows the switches in the snapshot. Backtest reports and
+  parity inputs list them. `engine`, `backtest` and `parity` read them from the same profile.
+* `docs/DEFECT_SWITCHES.md`: what each switch changes, how they interact, and what is not switched (D1, D6:
+  design decisions needed; D11 is a parameter).
+* 15 new unit tests (303 in total). Every pinned-defect test still passes with the switches off.
+
+Changed (no behaviour change)
+* FVG expiry and invalidation moved into one helper used before and, with D3 on, after rejection.
+* The liquidity source points (PDH/PDL 15, Asian 13, H1 11, M15 8) are one shared function, used by the
+  quality engine and the D5 switch.
+
+Finding
+* D2 on its own can cost trades: M5 then registers the sweeps M1 used to take, and a newer M5 sweep supersedes
+  the current candidate (D15, unchanged). On the crafted test history, M36.1 behaviour trades and D2 (with or
+  without D5) does not. A rule for superseding is a strategy decision and is left open.
+
 ## 0.8.0 - Phase 8: signal parity with M36.1
 
 Added

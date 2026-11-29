@@ -22,6 +22,7 @@ from .analysis import TFAnalysis, analyze_one_timeframe, htf_directional_priorit
 from .diagnostics import next_step_text, quality_breakdown, setup_diagnostic
 from ..risk.preview import RiskInputs, calculate_risk_preview
 from .lifecycle import ENTRY_TIMEFRAMES, RiskPreview, risk_preview_without_broker, update_setup_candidates
+from ..config.defect_fixes import NONE, DefectFixes
 from .logbook import LogBook, Sink
 from .market_view import MarketView
 from .quality import QualityAudit, QualityContext, Selection, select_best_quality_timeframe
@@ -32,14 +33,15 @@ ANALYSED_TIMEFRAMES = tuple(tf for tf in ALL_TIMEFRAMES if tf not in (Timeframe.
 
 class M36Strategy:
     def __init__(self, params: M36Parameters, symbol: str, point: float, digits: int,
-                 sink: Sink | None = None, lifecycle_csv: Path | None = None):
+                 sink: Sink | None = None, lifecycle_csv: Path | None = None, fixes: DefectFixes = NONE):
         self.params = params
+        self.fixes = fixes
         self.point = point
         self.digits = digits
         self.book = LogBook(symbol, digits, sink, lifecycle_csv if params.persist_lifecycle_log else None)
         self.analysis: dict[Timeframe, TFAnalysis] = {tf: TFAnalysis() for tf in ALL_TIMEFRAMES}
         self.risk: dict[Timeframe, RiskPreview] = {tf: RiskPreview() for tf in ALL_TIMEFRAMES}
-        self.sweeps = SweepBook(params, point)
+        self.sweeps = SweepBook(params, point, fixes)
         self.audit = QualityAudit(self._audit_to_sink if sink else None)
         self._sink = sink
         self.selection = Selection()
@@ -55,7 +57,8 @@ class M36Strategy:
         need = max(p.bars_to_load, p.structure_lookback + p.atr_period + 20)
         for tf in ANALYSED_TIMEFRAMES:
             analyze_one_timeframe(self.analysis[tf], market.rates(tf, need), p, self.point, tf.value, self.book)
-        update_setup_candidates(self.analysis, self.risk, self.sweeps.sweeps, market, p, self.point, self.book)
+        update_setup_candidates(self.analysis, self.risk, self.sweeps.sweeps, market, p, self.point, self.book,
+                                self.fixes)
         self.market = market
         self.update_risk_previews(market, risk_inputs)
         self.selection = select_best_quality_timeframe(self.context(market), self.audit)

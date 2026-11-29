@@ -33,6 +33,7 @@ from typing import Any
 
 from . import PHASE, __version__
 from .config.settings import AppSettings
+from .config.defect_fixes import load_defect_fixes
 from .config.trading_parameters import PARITY_PROFILE, changed_from_defaults, load_parameters
 from .core.models import ALL_TIMEFRAMES
 from .service.envfile import load_env_file
@@ -101,10 +102,13 @@ def cmd_engine(args: argparse.Namespace) -> int:
     log.info("Settings: %s", settings.redacted())
     if not args.no_api:
         _start_api(settings, repo)
+    fixes = load_defect_fixes(settings.parameters_file)
+    if fixes.enabled():
+        log.warning("M36.1 defect fixes ON: %s", ", ".join(fixes.enabled()))
     engine = Engine(params, _provider(settings, params, args.synthetic, args.paper), repo,
                     str(settings.parameters_file or PARITY_PROFILE), data_dir=settings.db_path.parent,
                     mode=mode, approval_timeout_seconds=settings.approval_timeout_seconds,
-                    allow_setup_reentry=settings.allow_setup_reentry)
+                    allow_setup_reentry=settings.allow_setup_reentry, fixes=fixes)
     stop = threading.Event()
     threading.Thread(target=_watch_stop_file, args=(settings.data_dir / ENGINE_STOP, stop), name="stop-file",
                      daemon=True).start()
@@ -306,20 +310,23 @@ def cmd_backtest(args: argparse.Namespace) -> int:
 
     if built:
         print("Built from M1 (no CSV given): " + ", ".join(built))
+    fixes = load_defect_fixes(args.parameters or settings.parameters_file)
+    if fixes.enabled():
+        print("M36.1 defect fixes ON: " + ", ".join(fixes.enabled()))
     try:
-        return _run_backtest_cli(args, params, data, built, cfg, start, end, out, progress)
+        return _run_backtest_cli(args, params, data, built, cfg, start, end, out, progress, fixes)
     except ValueError as exc:  # period outside the data
         print(f"Backtest not run: {exc}")
         return 2
 
 
-def _run_backtest_cli(args, params, data, built, cfg, start, end, out, progress) -> int:
+def _run_backtest_cli(args, params, data, built, cfg, start, end, out, progress, fixes) -> int:
     from .backtesting.report import write_report
     from .backtesting.runner import run_backtest
     from .backtesting.walk_forward import walk_forward
 
     if args.windows > 1:
-        result = walk_forward(params, data, start, end, args.windows, cfg, out, progress)
+        result = walk_forward(params, data, start, end, args.windows, cfg, out, progress, fixes)
         out.mkdir(parents=True, exist_ok=True)
         (out / "walk_forward.json").write_text(json.dumps(result | {"built_from_m1": built}, indent=2),
                                                encoding="utf-8")
@@ -328,7 +335,7 @@ def _run_backtest_cli(args, params, data, built, cfg, start, end, out, progress)
                   f"max DD {w['max_equity_drawdown_pct']:.2f} %")
         print(f"{result['profitable_windows']} of {len(result['windows'])} windows profitable. Report: {out}")
         return 0
-    r = run_backtest(params, data, start, end, cfg, progress)
+    r = run_backtest(params, data, start, end, cfg, progress, fixes=fixes)
     s = write_report(r, params.magic_number, out)
     if built:
         s["built_from_m1"] = built
@@ -382,13 +389,15 @@ def cmd_parity(args: argparse.Namespace) -> int:
     start, end = _date(args.date_from), _date(args.date_to)
     try:
         res = compare_with_python(ea, params, data, start, end, cfg, args.tolerance, frozenset(ignored),
-                                  trading=args.trading)
+                                  trading=args.trading, fixes=load_defect_fixes(args.parameters or
+                                                                                settings.parameters_file))
     except ValueError as exc:
         print(f"Parity check not run: {exc}")
         return 2
     d = write_parity_report(res, Path(args.output), {
         "ea_journal": args.ea_journal, "ea_lifecycle": args.ea_lifecycle, "data": args.data,
-        "built_from_m1": built, "python_trading": args.trading})
+        "built_from_m1": built, "python_trading": args.trading,
+        "defect_fixes_on": load_defect_fixes(args.parameters or settings.parameters_file).enabled()})
     for row in d["table"]:
         print(f"{row['kind']:<16} M36.1 {row['m36_1']:>6}  Python {row['python']:>6}  matched {row['matched']:>6}")
     if res.identical:

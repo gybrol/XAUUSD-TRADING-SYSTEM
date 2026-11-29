@@ -26,6 +26,7 @@ from typing import Any
 from .. import PHASE, REFERENCE_EA, __version__
 from ..audit.event_logger import EventLogger
 from ..audit.performance import closed_trades, performance
+from ..config.defect_fixes import NONE, DefectFixes
 from ..config.trading_parameters import M36Parameters, changed_from_defaults
 from ..core.clock import ServerOffset, format_server, measure_server_offset, server_day_start
 from ..core.models import LiquidityLevel, SymbolSpec, TickSnapshot, Timeframe
@@ -62,10 +63,12 @@ class Engine:
         approval_timeout_seconds: int = 60,
         allow_setup_reentry: bool = False,
         light: bool = False,
+        fixes: DefectFixes = NONE,
     ):
         """``light=True`` (backtests): same trading pipeline, but no snapshot, chart, performance
         or candle-validation work, which only feed the dashboards."""
         self.params = params
+        self.fixes = fixes
         self.provider = provider
         self.repo = repo
         self.events = EventLogger(repo, params.print_events)
@@ -112,6 +115,10 @@ class Engine:
             )
         else:
             self.events.event("CONFIG", "PARAMETERS_M36_1_PARITY", "All 42 parameters equal the M36.1 defaults")
+        if self.fixes.enabled():
+            self.events.event("CONFIG", "DEFECT_FIXES_ON",
+                              f"M36.1 defect fixes switched on: {', '.join(self.fixes.enabled())}",
+                              self.fixes.model_dump(), level=logging.WARNING)
         self._started = True
 
     def _connection_ok(self) -> bool:
@@ -167,7 +174,7 @@ class Engine:
             if self.strategy is None:
                 self.strategy = M36Strategy(
                     self.params, self.provider.symbol, spec.point, spec.digits, self._strategy_sink,
-                    self.data_dir / f"XLS_M36_{self.provider.symbol}_lifecycle.csv",
+                    self.data_dir / f"XLS_M36_{self.provider.symbol}_lifecycle.csv", self.fixes,
                 )
             self.strategy.step(market, self.levels,
                                {tf: st.ready for tf, st in self.scanner.status.items()}, server_now, risk_inputs)
@@ -309,6 +316,7 @@ class Engine:
                 "changed_from_m36_1": {k: {"m36_1": a, "current": b} for k, (a, b) in
                                        changed_from_defaults(self.params).items()},
                 "values": self.params.model_dump(),
+                "defect_fixes_on": self.fixes.enabled(),
             },
             "connection": {
                 "connected": connected,
