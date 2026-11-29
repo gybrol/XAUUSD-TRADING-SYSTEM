@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ..config.defect_fixes import NONE, DefectFixes
 from ..config.trading_parameters import M36Parameters
 from ..core.models import ALL_TIMEFRAMES, Timeframe
 from .analysis import TFAnalysis, calculate_atr, htf_directional_priority
@@ -61,8 +62,10 @@ class QualityContext:
     """Everything the scoring functions read, for one cycle."""
 
     def __init__(self, params: M36Parameters, analysis: dict[Timeframe, TFAnalysis],
-                 risk: dict[Timeframe, RiskPreview], sweeps: list[SweepEvent], market: MarketView):
+                 risk: dict[Timeframe, RiskPreview], sweeps: list[SweepEvent], market: MarketView,
+                 fixes: DefectFixes = NONE):
         self.p = params
+        self.fixes = fixes
         self.analysis = analysis
         self.risk = risk
         self.sweeps = sweeps
@@ -209,12 +212,16 @@ class QualityContext:
         return False
 
     def has_opposing_active_setup(self, tf: Timeframe) -> bool:
-        """HasOpposingActiveSetup (1493-1512)."""
+        """HasOpposingActiveSetup (1493-1512).
+
+        With the D6 switch on, an M1 candidate is not counted against M5/M15/M30.
+        """
         a = self.analysis[tf]
         if not a.candidate_active:
             return False
+        skip_m1 = self.fixes.d6_m1_does_not_block_entry_timeframes and tf != Timeframe.M1
         for other in ENTRY_TIMEFRAMES:
-            if other == tf:
+            if other == tf or (skip_m1 and other == Timeframe.M1):
                 continue
             o = self.analysis[other]
             if o.candidate_active and o.candidate_bearish != a.candidate_bearish:

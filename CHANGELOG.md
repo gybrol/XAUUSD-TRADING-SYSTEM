@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.0 - D6 switch: an opposite M1 candidate no longer blocks trades (off by default)
+
+Added
+* `d6_m1_does_not_block_entry_timeframes` in `[defect_fixes]`, from your decision "Stop M1 blocking trades".
+  When on, an active opposite-direction M1 candidate is not a symbol-wide direction conflict for M5/M15/M30:
+  it no longer zeroes their quality score or fails their risk preview, and the snapshot's `symbol_conflict`
+  flag ignores M1. M1 still never trades. Off = exact M36.1 behaviour; the parity profile lists it as false.
+* 4 new unit tests (315 in total): the switch off reproduces M36.1 (an opposite M1 candidate blocks a ready M5
+  sell); on, the same M5 sell is sent while M1 stays active and display-only; real conflicts among M5/M15/M30
+  still block.
+
+Checked here
+* On the crafted test history the backtest result is the same with the switch on or off (one trade); that
+  history has no opposite M1 candidate. Its effect on real XAUUSDm history is not measured yet.
+
 ## 0.10.0 - Phase 10: performance by side, timeframe and liquidity source
 
 Added

@@ -27,6 +27,7 @@ xauusd-bot backtest --data data\history --from 2026-07-01 --to 2026-11-27 --para
 | `d3_fvg_checks_after_rejection` | D3 (critical) | After the rejection candle, FVG expiry and the close-through check stop. A setup can be entered many bars later, even after a candle closed through the FVG. | Both checks continue on every new bar. A close through the far edge invalidates the setup (`FVG INVALIDATED`), and the risk preview is cleared. |
 | `d4_no_recreate_after_invalidation` | D4 (critical) | An invalidated candidate is recreated from the same still-active sweep a second later, with the same ID and its progress reset, and can be invalidated again every second. | A candidate that expired or was invalidated is not recreated from that sweep. A newer sweep still starts a new candidate. |
 | `d5_strongest_sweep_source` | D5 (critical) | When one candle sweeps several levels, the candidate takes the last registered one, usually the weakest (M15 swing). Two levels sharing a name produce identical sweep IDs. | The candidate takes the strongest source swept by that candle (PDH/PDL 15, Asian 13, H1 swing 11, M15 swing 8). On an ID collision, the level price is appended (`H1 SWING HIGH_PERIOD_M5_<time>@101.200`). |
+| `d6_m1_does_not_block_entry_timeframes` | D6 (critical) | M1 runs its own candidate and never trades, so its only effect is negative: an active opposite-direction M1 candidate is a "symbol-wide direction conflict" that zeroes the M5/M15/M30 quality score and fails their risk preview. | Your choice "Stop M1 blocking trades": an M1 candidate no longer counts as a conflict for M5/M15/M30, and the dashboards' "both directions active" flag ignores it. M1 stays display-only: it still never trades, and its own score is still zeroed by an opposite M5/M15/M30 candidate or a missing M5/M15 parent. Opposite candidates among M5/M15/M30 still block each other, as before. |
 
 ## How the switches interact
 
@@ -47,9 +48,11 @@ xauusd-bot backtest --data data\history --from 2026-07-01 --to 2026-11-27 --para
 
 ## Not switched (yet)
 
-* **D1** (D1 and W1 never vote in the HTF priority) and **D6** (M1 is not a real refinement)
-  need design decisions about what the fixed behaviour should be. Tell me how you want them
-  to work, and I will add switches for them.
+* **D1** (D1 and W1 never vote in the HTF priority) needs a design decision about what the
+  fixed behaviour should be. It is waiting on your answer, and will get a switch after that.
+* **D6** has a switch for the option you chose ("Stop M1 blocking trades"). True M1 refinement
+  (an M1 rejection letting an M5/M15 setup enter earlier) is not built; it can follow once demo
+  results exist.
 * **D11** (the spread limit of 100 points is below typical XAUUSDm spreads): this is the
   `max_spread_points` parameter, not a code defect. Change it in your profile if you decide
   to. The change is logged as "parameters changed from M36.1".
