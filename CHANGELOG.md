@@ -18,7 +18,7 @@ Added
 * New alerts: engine restarted by the watchdog, engine process ended, backup failed, service start / stop.
 * `deploy/windows/`: `install.ps1`, `register_tasks.ps1` (Task Scheduler at logon, restart on failure),
   `start.ps1`, `stop.ps1`, `status.ps1`, `uninstall.ps1`. `docs/VPS_SETUP.md`.
-* 29 new unit tests (253 in total).
+* 30 new unit tests (254 in total).
 
 Not tested here: the PowerShell scripts and the Windows file lock (no Windows or PowerShell in this
 environment). The supervisor itself was run here on synthetic data: an engine killed with SIGKILL was

@@ -241,6 +241,17 @@ def test_notifier_rate_limit_summarises_the_rest(tmp_path):
     assert "6 more alerts: Engine error x6" in sent[-1]
 
 
+def test_notifier_does_not_skip_alerts_after_a_long_gap(tmp_path):
+    repo = Repository(tmp_path / "bot.sqlite3")
+    sent: list[str] = []
+    n = AlertNotifier(repo, lambda t: sent.append(t) or True, ("CRITICAL",), clock=lambda: NOW)
+    repo.add_event("SYSTEM", "CYCLE_ERROR", "first error")
+    for k in range(600):
+        repo.add_event("CONNECTION", "CONNECTED", f"info {k}")  # filtered out, but fills the window
+    n.poll()
+    assert any("first error" in t for t in sent)
+
+
 def test_telegram_sender_hides_the_token_in_logs(monkeypatch, caplog):
     import requests
 

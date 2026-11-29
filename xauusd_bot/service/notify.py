@@ -57,7 +57,7 @@ class AlertNotifier:
     def poll(self) -> int:
         """Send alerts newer than the last one sent. Returns how many messages went out."""
         last = int(self.repo.get_flag(FLAG, "0") or 0)
-        events = self.repo.events_after(last, CATEGORIES, 500)
+        events = self.repo.events_after(last, CATEGORIES, 500, oldest_first=True)  # the rest next poll
         if not events:
             return 0
         newest = max(e["id"] for e in events)

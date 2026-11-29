@@ -178,14 +178,19 @@ class Repository:
             out.append(d)
         return out
 
-    def events_after(self, after_id: int, categories: list[str], limit: int = 200) -> list[dict]:
+    def events_after(self, after_id: int, categories: list[str], limit: int = 200,
+                     oldest_first: bool = False) -> list[dict]:
+        """Events newer than ``after_id``, in id order. When more than ``limit`` match, the newest
+        ones are returned (dashboards), or with ``oldest_first`` the oldest ones (the notifier,
+        which must not skip any)."""
         marks = ",".join("?" * len(categories))
+        order = "ASC" if oldest_first else "DESC"
         with self._lock:
             rows = self._db.execute(
-                f"SELECT * FROM events WHERE id > ? AND category IN ({marks}) ORDER BY id DESC LIMIT ?",
+                f"SELECT * FROM events WHERE id > ? AND category IN ({marks}) ORDER BY id {order} LIMIT ?",
                 [after_id, *categories, max(1, min(int(limit), 1000))],
             ).fetchall()
-        return [dict(r) for r in reversed(rows)]
+        return [dict(r) for r in (rows if oldest_first else reversed(rows))]
 
     # Chart candles -----------------------------------------------------
     def save_chart(self, snapshot_id: int, body: dict[str, Any]) -> None:
