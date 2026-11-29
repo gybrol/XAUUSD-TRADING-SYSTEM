@@ -178,6 +178,14 @@ class Repository:
             out.append(d)
         return out
 
+    def all_events(self, categories: list[str]) -> list[dict]:
+        """Every event in these categories, oldest first, without a limit (backtests and parity)."""
+        marks = ",".join("?" * len(categories))
+        with self._lock:
+            rows = self._db.execute(f"SELECT * FROM events WHERE category IN ({marks}) ORDER BY id",
+                                    list(categories)).fetchall()
+        return [dict(r) for r in rows]
+
     def events_after(self, after_id: int, categories: list[str], limit: int = 200,
                      oldest_first: bool = False) -> list[dict]:
         """Events newer than ``after_id``, in id order. When more than ``limit`` match, the newest

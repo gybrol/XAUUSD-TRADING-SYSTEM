@@ -73,19 +73,29 @@ class BacktestResult:
     setups: dict[str, dict[str, Any]]
     order_results: list[dict[str, Any]]
     lifecycle_events: Counter = field(default_factory=Counter)
+    strategy_log: list[tuple[int, str, str]] = field(default_factory=list)  # (server time, category, message)
+    trading: bool = True
+
+
+STRATEGY_LOG_CATEGORIES = ["SETUP", "SWEEP", "OBSERVATION", "LIFECYCLE"]
 
 
 def run_backtest(params: M36Parameters, bars: dict[Timeframe, list[Candle]], start: int, end: int,
-                 cfg: BacktestConfig | None = None, progress=None) -> BacktestResult:
+                 cfg: BacktestConfig | None = None, progress=None, trading: bool = True) -> BacktestResult:
+    """``trading=False`` replays in SIGNAL_ONLY mode with the profile's own enable_auto_trading
+    (for comparing signals with an M36.1 Strategy Tester run that does not trade)."""
     cfg = cfg or BacktestConfig()
-    sim_params = params.model_copy(update={"enable_auto_trading": True, "print_events": False})
+    # Only enable_auto_trading is ever changed, and only for a trading replay. (Console output is
+    # quietened through the log level, not print_events, so the parameters stay M36.1's own.)
+    sim_params = params.model_copy(update={"enable_auto_trading": True}) if trading else params
     broker = SimBroker(cfg.symbol, cfg.spec(), cfg.balance, cfg.leverage, cfg.commission_per_lot,
                        cfg.slippage_points)
     provider = ReplayProvider(cfg.symbol, bars, cfg.spec(), broker, cfg.spread_points)
     repo = Repository(":memory:")
     lifecycle: Counter = Counter()
     engine = Engine(sim_params, provider, repo, parameters_source="backtest", data_dir=Path(tempfile.mkdtemp()),
-                    mode=TradingMode.FULL_AUTO, allow_setup_reentry=cfg.allow_setup_reentry, light=True)
+                    mode=TradingMode.FULL_AUTO if trading else TradingMode.SIGNAL_ONLY,
+                    allow_setup_reentry=cfg.allow_setup_reentry, light=True)
     log_level = logging.getLogger("xauusd_bot").level
     logging.getLogger("xauusd_bot").setLevel(logging.WARNING)
 
@@ -116,8 +126,9 @@ def run_backtest(params: M36Parameters, bars: dict[Timeframe, list[Candle]], sta
         logging.getLogger("xauusd_bot").setLevel(log_level)
     broker.close_all(provider.now)
     equity.append((provider.now, broker.account().equity))
-    for e in repo.events(limit=100_000, category="LIFECYCLE"):
-        lifecycle[e["event"]] += 1
+    rows = repo.all_events(STRATEGY_LOG_CATEGORIES)
+    log = [(e["server_time"] or 0, e["category"], e["message"]) for e in rows]
+    lifecycle.update(e["event"] for e in rows if e["category"] == "LIFECYCLE")
     orders = repo.recent_orders(100_000)
     for o in orders:
         if o["status"] == "ACCEPTED" and o["setup_id"] in setups:
@@ -127,7 +138,7 @@ def run_backtest(params: M36Parameters, bars: dict[Timeframe, list[Candle]], sta
         config=cfg.__dict__ | {"spread": "per-bar from data" if cfg.spread_points is None else cfg.spread_points},
         parameters_changed={k: {"m36_1": a, "used": b} for k, (a, b) in changed_from_defaults(params).items()},
         broker=broker, equity=equity, setups=setups, order_results=orders,
-        lifecycle_events=lifecycle,
+        lifecycle_events=lifecycle, strategy_log=log, trading=trading,
     )
 
 

@@ -11,6 +11,7 @@
   xauusd-bot stop                              ask a running service to stop cleanly
   xauusd-bot health [--json]                   is the bot running and connected? exit 0 OK, 1 warning, 2 critical
   xauusd-bot backup                            back up the database now
+  xauusd-bot parity --ea-journal F --from --to compare M36.1's Strategy Tester log with the Python replay
 
 Settings come from environment variables and, for anything not set there, from xls.env
 in the working folder (or the file named by XLS_ENV_FILE).
@@ -339,6 +340,66 @@ def _run_backtest_cli(args, params, data, built, cfg, start, end, out, progress)
     return 0
 
 
+def cmd_parity(args: argparse.Namespace) -> int:
+    from .backtesting.historical_data import load_history, load_spec
+    from .backtesting.runner import BacktestConfig
+    from .parity.compare import DEFAULT_IGNORED, KINDS
+    from .parity.ea_logs import parse_lifecycle_csv, parse_tester_journal
+    from .parity.report import compare_with_python, write_parity_report
+
+    if not args.ea_journal and not args.ea_lifecycle:
+        print("Give --ea-journal (Strategy Tester log) and/or --ea-lifecycle (lifecycle CSV).")
+        return 2
+    ea = []
+    for path in args.ea_journal or []:
+        ea += parse_tester_journal(path)
+    if args.ea_journal and not ea:
+        print("No '[XLS M36]' lines with a tester time stamp found in the journal. Was InpPrintEvents true, and "
+              "is this the agent log of the test (Tester\\<agent>\\logs\\YYYYMMDD.log)?")
+        return 2
+    ignored = set(DEFAULT_IGNORED)
+    if args.ea_lifecycle:
+        lifecycle = parse_lifecycle_csv(args.ea_lifecycle)
+        if not args.ea_journal:  # the CSV holds lifecycle events only: compare only those
+            ignored = {k for k, _ in KINDS if k != "lifecycle"} | {"other"}
+            ea = lifecycle
+    for k in args.include or []:
+        ignored.discard(k)
+
+    settings = AppSettings.from_env()
+    params = load_parameters(args.parameters or settings.parameters_file)
+    symbol = params.symbol or settings.symbol
+    data, built = load_history(Path(args.data), symbol)
+    cfg = BacktestConfig(symbol=symbol, balance=args.balance, spread_points=args.spread_points,
+                         allow_setup_reentry=settings.allow_setup_reentry)
+    spec = load_spec(Path(args.data), symbol)
+    if spec:
+        for f in ("digits", "point", "volume_min", "volume_max", "volume_step"):
+            setattr(cfg, f, spec[f])
+        cfg.contract_size, cfg.stops_level = spec["trade_contract_size"], spec["trade_stops_level"]
+    if cfg.spread_points is None and not any(b.spread for b in data[ALL_TIMEFRAMES[0]]):
+        cfg.spread_points = 0
+    start, end = _date(args.date_from), _date(args.date_to)
+    try:
+        res = compare_with_python(ea, params, data, start, end, cfg, args.tolerance, frozenset(ignored),
+                                  trading=args.trading)
+    except ValueError as exc:
+        print(f"Parity check not run: {exc}")
+        return 2
+    d = write_parity_report(res, Path(args.output), {
+        "ea_journal": args.ea_journal, "ea_lifecycle": args.ea_lifecycle, "data": args.data,
+        "built_from_m1": built, "python_trading": args.trading})
+    for row in d["table"]:
+        print(f"{row['kind']:<16} M36.1 {row['m36_1']:>6}  Python {row['python']:>6}  matched {row['matched']:>6}")
+    if res.identical:
+        print(f"Identical. Report: {Path(args.output) / 'parity_report.md'}")
+        return 0
+    f = d["first_difference"]
+    print(f"{d['differences_total']} differences; first at {f['m36_1_time'] or f['python_time']}: {f['kind']} "
+          f"({f['status']}). Report: {Path(args.output) / 'parity_report.md'}")
+    return 1
+
+
 def cmd_service(args: argparse.Namespace) -> int:
     from .database.repository import Repository
     from .service.notify import AlertNotifier, telegram_sender
@@ -466,6 +527,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_health)
     sub.add_parser("backup", help="back up the database now").set_defaults(func=cmd_backup)
+    p = sub.add_parser("parity", help="compare M36.1's Strategy Tester log with the Python replay")
+    p.add_argument("--ea-journal", action="append", help="Strategy Tester agent log (repeat for several days)")
+    p.add_argument("--ea-lifecycle", help="XLS_M36_<symbol>_lifecycle.csv from the tester's Common Files")
+    p.add_argument("--data", default="data/history", help="the same history, from `xauusd-bot download`")
+    p.add_argument("--from", dest="date_from", required=True, help="the tester's start date (server time)")
+    p.add_argument("--to", dest="date_to", required=True, help="the tester's end date (server time)")
+    p.add_argument("--tolerance", type=int, default=90, help="seconds between matching events (default 90)")
+    p.add_argument("--include", action="append", choices=["risk_preview", "new_bar"],
+                   help="also compare these kinds (not compared by default)")
+    p.add_argument("--trading", action="store_true",
+                   help="replay with orders on (only if the tester run had InpEnableAutoTrading=true)")
+    p.add_argument("--spread-points", type=int, default=None)
+    p.add_argument("--balance", type=float, default=10_000.0, help="the tester's initial deposit")
+    p.add_argument("--parameters", help="the same inputs as the tester run (default: M36.1 parity)")
+    p.add_argument("--output", default="reports/parity")
+    p.set_defaults(func=cmd_parity)
     args = parser.parse_args(argv)
     applied = load_env_file()
     setup_logging()

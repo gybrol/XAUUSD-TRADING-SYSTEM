@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.0 - Phase 8: signal parity with M36.1
+
+Added
+* `xauusd-bot parity --ea-journal <tester log> [--ea-lifecycle <csv>] --data --from --to [--tolerance]
+  [--include risk_preview|new_bar] [--trading] [--balance] [--spread-points] [--parameters] --output`.
+* Readers for the Strategy Tester journal (UTF-16 or UTF-8, `[XLS M36]` lines with the simulated time) and the
+  lifecycle CSV.
+* Comparer: classifies each line into 18 kinds; matches identical text within a time tolerance (the seconds
+  inside lifecycle lines are ignored); pairs same-kind, same-ID lines as "text differs"; the rest are "M36.1 only"
+  or "Python only". Report: `parity_report.md` (table, first difference with a hint), `parity.json`,
+  `differences.csv` (with the tester log line number).
+* Backtest replays can run without orders (`trading=False`, SIGNAL_ONLY, the profile's own
+  `enable_auto_trading`) and return the full strategy log.
+* `Repository.all_events()` (no row limit). `docs/PARITY.md`.
+* 34 new unit tests (288 in total).
+
+Fixed
+* Backtest reports counted lifecycle events from at most the last 1,000 events (`Repository.events` caps its
+  limit). They now count all of them.
+* Backtests no longer switch off `print_events` in the replayed parameters, so the engine's
+  "parameters changed from M36.1" check only ever sees `enable_auto_trading` (trading replays only).
+
+Not verified here: a real M36.1 Strategy Tester log. The comparer was tested on journals built from the Python
+log (UTF-16, stamped one second later) with values changed and events removed.
+
 ## 0.7.0 - Phase 7: Windows VPS service
 
 Added
