@@ -10,12 +10,14 @@ Parity notes (analysis report): the first timeframe to see an excursion keeps it
 usually M1 (D2); several levels swept by one candle create several events and the
 candidate later takes the last one (D5); event IDs can collide for levels sharing a
 name (D5); when the ring is full the oldest event is overwritten even if active (D15).
+Switches in ``config/defect_fixes.py`` (all off by default) fix D2 and the D5 ID collision.
 """
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
+from ..config.defect_fixes import NONE, DefectFixes
 from ..config.trading_parameters import M36Parameters
 from ..core.models import LiquidityLevel, Timeframe
 from .logbook import LogBook
@@ -24,6 +26,19 @@ from .market_view import MarketView
 MAX_SWEEPS = 16  # line 59
 SWEEP_PRICE_TOLERANCE_POINTS = 3.0  # line 650
 SWEEP_TIMEFRAMES = (Timeframe.M1, Timeframe.M5, Timeframe.M15, Timeframe.M30, Timeframe.H1)  # line 600
+
+
+def source_points(level_name: str) -> int:
+    """LiquidityQualityPoints (2240-2248): substring match on the level name."""
+    if "PDH" in level_name or "PDL" in level_name:
+        return 15
+    if "ASIAN" in level_name:
+        return 13
+    if "H1 SWING" in level_name:
+        return 11
+    if "M15 SWING" in level_name:
+        return 8
+    return 0
 
 
 def period_enum_name(tf: Timeframe) -> str:
@@ -55,9 +70,10 @@ class SweepEvent:
 
 
 class SweepBook:
-    def __init__(self, params: M36Parameters, point: float):
+    def __init__(self, params: M36Parameters, point: float, fixes: DefectFixes = NONE):
         self.params = params
         self.point = point
+        self.fixes = fixes
         self.sweeps: list[SweepEvent] = []  # g_sweeps[0 .. g_sweepCount-1]
         self.last_evaluated: dict[Timeframe, int] = {tf: 0 for tf in SWEEP_TIMEFRAMES}  # static in DetectSweeps
 
@@ -93,6 +109,9 @@ class SweepBook:
             old_start = s.candle_time
             old_end = old_start + old_seconds
             sync_gap = max(new_seconds, old_seconds)
+            if (self.fixes.d2_m1_does_not_suppress_entry_timeframes and s.timeframe == Timeframe.M1
+                    and tf != Timeframe.M1):
+                continue  # D2 fix: M1 can never trade, so its observation must not take the excursion
             if new_start <= old_end + sync_gap and old_start <= new_end + sync_gap:
                 book.log_event(
                     f"Duplicate timeframe observation suppressed for {level.name} @ {book.px(level.price)} "
@@ -100,8 +119,11 @@ class SweepBook:
                 )
                 return
 
+        event_id = f"{level.name}_{period_enum_name(tf)}_{candle.time}"
+        if self.fixes.d5_strongest_sweep_source and any(s.event_id == event_id for s in self.sweeps):
+            event_id += f"@{book.px(level.price)}"  # D5 fix: two levels sharing a name, same candle
         event = SweepEvent(
-            event_id=f"{level.name}_{period_enum_name(tf)}_{candle.time}",
+            event_id=event_id,
             level_name=level.name,
             level_price=level.price,
             candle_high=candle.high,

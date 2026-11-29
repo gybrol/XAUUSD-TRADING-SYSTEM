@@ -44,3 +44,11 @@ max_spread_points = 100        # InpMaxSpreadPoints (51)
 min_reward_risk = 2.00       # InpMinRewardRisk (52)
 sl_atr_buffer = 0.25       # InpSL_ATR_Buffer (53)
 magic_number = 9261109    # InpMagicNumber (54)
+
+# M36.1 defect switches (analysis report section 5, docs/DEFECT_SWITCHES.md).
+# All false = exact M36.1 behaviour. Turn one on only after you have approved it.
+[defect_fixes]
+d2_m1_does_not_suppress_entry_timeframes = false  # D2: M1 no longer takes the excursion from M5/M15/M30/H1
+d3_fvg_checks_after_rejection = false             # D3: FVG expiry / close-through still checked after rejection
+d4_no_recreate_after_invalidation = false         # D4: no re-creation from the sweep that was just invalidated
+d5_strongest_sweep_source = false                 # D5: strongest swept level wins; unique sweep IDs

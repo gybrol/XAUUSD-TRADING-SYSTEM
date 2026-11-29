@@ -24,7 +24,7 @@ def c(t: int, o: float, h: float, l: float, cl: float) -> Candle:  # noqa: E741
 
 class Scenario:
     def __init__(self, params: M36Parameters | None = None, levels=None, timeframes=(Timeframe.M5,),
-                 base_bars: int | dict = 60, start: int = T0):
+                 base_bars: int | dict = 60, start: int = T0, fixes=None):
         self.params = params or M36Parameters()
         self.events: list[tuple[str, str, str]] = []
         self.levels = levels if levels is not None else [
@@ -34,8 +34,9 @@ class Scenario:
         for tf in timeframes:
             n = base_bars[tf] if isinstance(base_bars, dict) else base_bars
             self.closed[tf] = [c(start + i * tf.seconds, 100.0, 100.5, 99.5, 100.0) for i in range(n)]
+        extra = {"fixes": fixes} if fixes is not None else {}
         self.strategy = M36Strategy(self.params, "XAUUSDm", POINT, DIGITS,
-                                    sink=lambda cat, ev, msg, det: self.events.append((cat, ev, msg)))
+                                    sink=lambda cat, ev, msg, det: self.events.append((cat, ev, msg)), **extra)
 
     def next_time(self, tf: Timeframe) -> int:
         return self.closed[tf][-1].time + tf.seconds

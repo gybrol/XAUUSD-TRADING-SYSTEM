@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..config.defect_fixes import NONE, DefectFixes
 from ..config.trading_parameters import M36Parameters, changed_from_defaults
 from ..core.models import Candle, SymbolSpec, Timeframe
 from ..database.repository import Repository
@@ -75,13 +76,15 @@ class BacktestResult:
     lifecycle_events: Counter = field(default_factory=Counter)
     strategy_log: list[tuple[int, str, str]] = field(default_factory=list)  # (server time, category, message)
     trading: bool = True
+    defect_fixes_on: list[str] = field(default_factory=list)
 
 
 STRATEGY_LOG_CATEGORIES = ["SETUP", "SWEEP", "OBSERVATION", "LIFECYCLE"]
 
 
 def run_backtest(params: M36Parameters, bars: dict[Timeframe, list[Candle]], start: int, end: int,
-                 cfg: BacktestConfig | None = None, progress=None, trading: bool = True) -> BacktestResult:
+                 cfg: BacktestConfig | None = None, progress=None, trading: bool = True,
+                 fixes: DefectFixes = NONE) -> BacktestResult:
     """``trading=False`` replays in SIGNAL_ONLY mode with the profile's own enable_auto_trading
     (for comparing signals with an M36.1 Strategy Tester run that does not trade)."""
     cfg = cfg or BacktestConfig()
@@ -95,7 +98,7 @@ def run_backtest(params: M36Parameters, bars: dict[Timeframe, list[Candle]], sta
     lifecycle: Counter = Counter()
     engine = Engine(sim_params, provider, repo, parameters_source="backtest", data_dir=Path(tempfile.mkdtemp()),
                     mode=TradingMode.FULL_AUTO if trading else TradingMode.SIGNAL_ONLY,
-                    allow_setup_reentry=cfg.allow_setup_reentry, light=True)
+                    allow_setup_reentry=cfg.allow_setup_reentry, light=True, fixes=fixes)
     log_level = logging.getLogger("xauusd_bot").level
     logging.getLogger("xauusd_bot").setLevel(logging.WARNING)
 
@@ -138,7 +141,7 @@ def run_backtest(params: M36Parameters, bars: dict[Timeframe, list[Candle]], sta
         config=cfg.__dict__ | {"spread": "per-bar from data" if cfg.spread_points is None else cfg.spread_points},
         parameters_changed={k: {"m36_1": a, "used": b} for k, (a, b) in changed_from_defaults(params).items()},
         broker=broker, equity=equity, setups=setups, order_results=orders,
-        lifecycle_events=lifecycle, strategy_log=log, trading=trading,
+        lifecycle_events=lifecycle, strategy_log=log, trading=trading, defect_fixes_on=fixes.enabled(),
     )
 
 

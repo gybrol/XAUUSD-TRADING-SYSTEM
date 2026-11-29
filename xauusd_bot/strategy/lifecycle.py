@@ -17,6 +17,7 @@ FVG INVALIDATED, SUPERSEDED (by a newer sweep on the same timeframe).
 Parity: this reproduces M36.1 exactly, including defects D3 (after rejection the
 FVG is no longer checked), D4 (an invalidated candidate is recreated from the same
 sweep while the sweep is still active) and D13 (newest FVG chosen, no minimum gap).
+Switches in ``config/defect_fixes.py`` (all off by default) fix D3, D4 and D5.
 The phase strings are identical to the EA so dashboards and logs match.
 
 The risk preview itself is calculated in ``risk/preview.py`` (Phase 4).
@@ -26,17 +27,21 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
+from ..config.defect_fixes import NONE, DefectFixes
 from ..config.trading_parameters import M36Parameters
 from ..core.models import Timeframe
 from ..core.series import Series
 from .analysis import TFAnalysis, calculate_atr, update_confirmed_structure
 from .logbook import LogBook
 from .market_view import MarketView
-from .sweeps import SweepEvent
+from .sweeps import SweepEvent, source_points
 
 ENTRY_TIMEFRAMES = (Timeframe.M1, Timeframe.M5, Timeframe.M15, Timeframe.M30)  # line 1112
 
 PHASE_REJECTION_CONFIRMED = "REJECTION CONFIRMED - WAIT RISK ENGINE"
+# Phases in which a candidate has ended by expiry or invalidation (used by the D4 switch only).
+ENDED_PHASES = frozenset({"EXPIRED - SWEEP TOO OLD", "INVALIDATED - OPPOSITE BOS", "EXPIRED - FVG TOO OLD",
+                          "FVG INVALIDATED"})
 
 
 @dataclass(slots=True)
@@ -142,8 +147,9 @@ def update_setup_candidates(
     p: M36Parameters,
     point: float,
     book: LogBook,
+    fixes: DefectFixes = NONE,
 ) -> None:
-    """UpdateSetupCandidates (1105-1375)."""
+    """UpdateSetupCandidates (1105-1375). ``fixes``: optional defect switches, all off = M36.1."""
     for tf in ENTRY_TIMEFRAMES:
         name = tf.value
         a = analysis[tf]
@@ -159,6 +165,13 @@ def update_setup_candidates(
             if s.active and s.timeframe == tf:
                 matching = s
                 break
+        if matching is not None and fixes.d5_strongest_sweep_source:
+            # D5 fix: among the sweeps made by that same candle, take the strongest source.
+            same_candle = [s for s in sweeps if s.active and s.timeframe == tf and s.candle_time == matching.candle_time]
+            matching = max(reversed(same_candle), key=lambda s: source_points(s.level_name))
+        if (matching is not None and fixes.d4_no_recreate_after_invalidation and not a.candidate_active
+                and matching.event_id == a.candidate_sweep_id and a.setup_phase in ENDED_PHASES):
+            matching = None  # D4 fix: this sweep's candidate already ended; wait for a newer sweep
 
         newer_sweep = matching is not None and a.candidate_active and matching.candle_time > a.candidate_sweep_time
         if newer_sweep:
@@ -224,6 +237,9 @@ def update_setup_candidates(
         a.candidate_last_processed_bar = r[1].time
 
         if a.candidate_rejection_time > 0:  # D3: latched; FVG checks below are skipped
+            if fixes.d3_fvg_checks_after_rejection and not _fvg_still_valid(a, r, market, tf, name, p, risk, book):
+                risk[tf].valid = False
+                risk[tf].reason = "SETUP FVG NO LONGER VALID"
             continue
 
         if a.candidate_displacement_time == 0:
@@ -280,27 +296,7 @@ def update_setup_candidates(
                 a.setup_phase = "STRUCTURE CONFIRMED - WAIT FVG"
             continue
 
-        fvg_shift = market.bar_shift(tf, a.candidate_fvg_time)
-        if fvg_shift < 0 or fvg_shift > p.fvg_max_age_bars:
-            book.record_lifecycle(a.candidate_id, "EXPIRED", f"FVG exceeded maximum age; shift={fvg_shift}")
-            a.candidate_active = False
-            a.setup_phase = "EXPIRED - FVG TOO OLD"
-            risk[tf].valid = False
-            risk[tf].reason = "SETUP FVG EXPIRED"
-            book.log_event(f"SETUP_ID={a.candidate_id} | FVG expired on {name} after {fvg_shift} bars")
-            continue
-
-        if a.candidate_bearish and r[1].close > a.candidate_fvg_upper:
-            book.record_lifecycle(a.candidate_id, "INVALIDATED", f"Bearish FVG invalidated by candle close on {name}")
-            a.candidate_active = False
-            a.setup_phase = "FVG INVALIDATED"
-            book.log_event(f"SETUP_ID={a.candidate_id} | Bearish setup FVG invalidated on {name}")
-            continue
-        if not a.candidate_bearish and r[1].close < a.candidate_fvg_lower:
-            book.record_lifecycle(a.candidate_id, "INVALIDATED", f"Bullish FVG invalidated by candle close on {name}")
-            a.candidate_active = False
-            a.setup_phase = "FVG INVALIDATED"
-            book.log_event(f"SETUP_ID={a.candidate_id} | Bullish setup FVG invalidated on {name}")
+        if not _fvg_still_valid(a, r, market, tf, name, p, risk, book):
             continue
 
         touched = r[1].low <= a.candidate_fvg_upper and r[1].high >= a.candidate_fvg_lower
@@ -321,3 +317,31 @@ def update_setup_candidates(
                            "No order sent in M33 validation build.")
         else:
             a.setup_phase = "FVG TOUCHED - WAIT REJECTION"
+
+
+def _fvg_still_valid(a: TFAnalysis, r, market: MarketView, tf: Timeframe, name: str, p: M36Parameters,
+                     risk: dict[Timeframe, RiskPreview], book: LogBook) -> bool:
+    """FVG expiry (1314-1326) and far-edge invalidation (1329-1346). False when the candidate ended."""
+    fvg_shift = market.bar_shift(tf, a.candidate_fvg_time)
+    if fvg_shift < 0 or fvg_shift > p.fvg_max_age_bars:
+        book.record_lifecycle(a.candidate_id, "EXPIRED", f"FVG exceeded maximum age; shift={fvg_shift}")
+        a.candidate_active = False
+        a.setup_phase = "EXPIRED - FVG TOO OLD"
+        risk[tf].valid = False
+        risk[tf].reason = "SETUP FVG EXPIRED"
+        book.log_event(f"SETUP_ID={a.candidate_id} | FVG expired on {name} after {fvg_shift} bars")
+        return False
+
+    if a.candidate_bearish and r[1].close > a.candidate_fvg_upper:
+        book.record_lifecycle(a.candidate_id, "INVALIDATED", f"Bearish FVG invalidated by candle close on {name}")
+        a.candidate_active = False
+        a.setup_phase = "FVG INVALIDATED"
+        book.log_event(f"SETUP_ID={a.candidate_id} | Bearish setup FVG invalidated on {name}")
+        return False
+    if not a.candidate_bearish and r[1].close < a.candidate_fvg_lower:
+        book.record_lifecycle(a.candidate_id, "INVALIDATED", f"Bullish FVG invalidated by candle close on {name}")
+        a.candidate_active = False
+        a.setup_phase = "FVG INVALIDATED"
+        book.log_event(f"SETUP_ID={a.candidate_id} | Bullish setup FVG invalidated on {name}")
+        return False
+    return True

@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..config.defect_fixes import NONE, DefectFixes
 from ..config.trading_parameters import M36Parameters
 from ..core.models import Candle, Timeframe
 from .report import summarize, write_report
@@ -23,10 +24,11 @@ def windows(start: int, end: int, n: int) -> list[tuple[int, int]]:
 
 
 def walk_forward(params: M36Parameters, bars: dict[Timeframe, list[Candle]], start: int, end: int, n: int,
-                 cfg: BacktestConfig, out_dir: Path | None = None, progress=None) -> dict[str, Any]:
+                 cfg: BacktestConfig, out_dir: Path | None = None, progress=None,
+                 fixes: DefectFixes = NONE) -> dict[str, Any]:
     rows = []
     for k, (a, b) in enumerate(windows(start, end, n), 1):
-        r = run_backtest(params, bars, a, b, cfg, progress)
+        r = run_backtest(params, bars, a, b, cfg, progress, fixes=fixes)
         s = write_report(r, params.magic_number, Path(out_dir) / f"window_{k}") if out_dir else \
             summarize(r, params.magic_number)
         t = s["trades"]

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..backtesting.runner import BacktestConfig, run_backtest
+from ..config.defect_fixes import NONE, DefectFixes
 from ..config.trading_parameters import M36Parameters
 from ..core.models import Candle, Timeframe
 from .compare import KINDS, ParityResult, compare_logs
@@ -38,8 +39,8 @@ def _t(ts: int | None) -> str:
 
 
 def python_log(params: M36Parameters, bars: dict[Timeframe, list[Candle]], start: int, end: int,
-               cfg: BacktestConfig, trading: bool = False, progress=None) -> list[LogLine]:
-    r = run_backtest(params, bars, start, end, cfg, progress, trading=trading)
+               cfg: BacktestConfig, trading: bool = False, progress=None, fixes: DefectFixes = NONE) -> list[LogLine]:
+    r = run_backtest(params, bars, start, end, cfg, progress, trading=trading, fixes=fixes)
     return [LogLine(t, m, f"python:{c}") for t, c, m in r.strategy_log]
 
 
@@ -102,6 +103,6 @@ def markdown(d: dict[str, Any]) -> str:
 
 def compare_with_python(ea: list[LogLine], params: M36Parameters, bars: dict[Timeframe, list[Candle]], start: int,
                         end: int, cfg: BacktestConfig, tolerance: int, ignored: frozenset[str],
-                        trading: bool = False, progress=None) -> ParityResult:
-    py = python_log(params, bars, start, end, cfg, trading, progress)
+                        trading: bool = False, progress=None, fixes: DefectFixes = NONE) -> ParityResult:
+    py = python_log(params, bars, start, end, cfg, trading, progress, fixes)
     return compare_logs(ea, py, start, end, tolerance, ignored)

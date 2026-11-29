@@ -56,6 +56,7 @@ def summarize(r: BacktestResult, magic: int) -> dict[str, Any]:
         "lifecycle_events": dict(r.lifecycle_events),
         "config": r.config,
         "parameters_changed_from_m36_1": r.parameters_changed,
+        "defect_fixes_on": r.defect_fixes_on,
         "known_differences_from_live": KNOWN_DIFFERENCES,
         "closed_trade_curve": curve,
     }
@@ -127,6 +128,9 @@ def markdown(s: dict[str, Any]) -> str:
         "",
         "Parameters changed from M36.1: " + (json.dumps(s["parameters_changed_from_m36_1"]) if
                                              s["parameters_changed_from_m36_1"] else "none (parity)."),
+        "",
+        "M36.1 defect fixes on: " + (", ".join(s["defect_fixes_on"]) if s["defect_fixes_on"] else
+                                     "none (M36.1 behaviour)."),
         "",
         "## Known differences from live trading",
         "",
