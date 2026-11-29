@@ -146,6 +146,13 @@ give. `enable_auto_trading` is switched on inside the simulation only.
 
 Step-by-step VPS guide: [`docs/VPS_SETUP.md`](docs/VPS_SETUP.md).
 
+### Phase 8 additions (signal parity with M36.1)
+
+`xauusd-bot parity` compares M36.1's own Strategy Tester log with the Python replay of the same bars, event by
+event (sweeps, setup steps, lifecycle, orders), and reports the first difference with a hint where to look.
+Sources: `parity/ea_logs.py`, `parity/compare.py`, `parity/report.py`. Step-by-step:
+[`docs/PARITY.md`](docs/PARITY.md).
+
 ## Requirements
 
 * Windows 10/11 or Windows Server (the `MetaTrader5` Python package is Windows-only)
