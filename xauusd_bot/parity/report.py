@@ -59,28 +59,41 @@ def to_dict(res: ParityResult, limit: int = 200) -> dict[str, Any]:
     }
 
 
-def write_parity_report(res: ParityResult, out_dir: Path, inputs: dict[str, Any]) -> dict[str, Any]:
+def write_parity_report(res: ParityResult, out_dir: Path, inputs: dict[str, Any], left: str = "M36.1",
+                        right: str = "Python", causes: dict[str, str] | None = None,
+                        right_only_cause: str | None = None) -> dict[str, Any]:
+    """``left``/``right`` name the two sides in the Markdown report (M36.1 vs Python by default)."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    d = to_dict(res) | {"inputs": inputs}
+    d = to_dict(res) | {"inputs": inputs, "labels": {"left": left, "right": right}}
+    rename = {"M36.1 only": f"{left} only", "Python only": f"{right} only"}
+    for x in d["differences"] + ([d["first_difference"]] if d["first_difference"] else []):
+        x["status"] = rename.get(x["status"], x["status"])
+    if causes and d["first_difference"] and d["first_difference"]["kind"] in causes:
+        d["first_difference"]["likely_cause"] = causes[d["first_difference"]["kind"]]
+    if right_only_cause and d["first_difference"] and d["first_difference"]["status"] == f"{right} only":
+        d["first_difference"]["likely_cause"] = right_only_cause
     (out / "parity.json").write_text(json.dumps(d, indent=2, default=str), encoding="utf-8")
     with (out / "differences.csv").open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["time", "kind", "status", "m36_1_time", "m36_1", "python_time", "python", "m36_1_source"])
+        lk, rk = left.lower().replace(".", "_"), right.lower()
+        w.writerow(["time", "kind", "status", f"{lk}_time", lk, f"{rk}_time", rk, f"{lk}_source"])
         for x in res.differences:
-            w.writerow([_t(x.time), x.kind, x.status, _t(x.ea.time if x.ea else None), x.ea.message if x.ea else "",
+            w.writerow([_t(x.time), x.kind, rename.get(x.status, x.status), _t(x.ea.time if x.ea else None), x.ea.message if x.ea else "",
                         _t(x.py.time if x.py else None), x.py.message if x.py else "", x.ea.source if x.ea else ""])
     (out / "parity_report.md").write_text(markdown(d), encoding="utf-8")
     return d
 
 
 def markdown(d: dict[str, Any]) -> str:
-    verdict = ("**Identical**: every compared M36.1 event has a matching Python event and vice versa."
+    left, right = (d.get("labels") or {}).get("left", "M36.1"), (d.get("labels") or {}).get("right", "Python")
+    verdict = (f"**Identical**: every compared {left} event has a matching {right} event and vice versa."
                if d["identical"] else f"**{d['differences_total']} differences.** Start with the first one: "
                "later differences are often its consequences.")
-    lines = [f"# M36.1 vs Python signal parity, {d['period']['from']} to {d['period']['to']} (server time)", "",
+    title = "signal parity" if left == "M36.1" else "consistency"
+    lines = [f"# {left} vs {right} {title}, {d['period']['from']} to {d['period']['to']} (server time)", "",
              verdict, "",
-             "| Event kind | M36.1 | Python | Matched | Text differs | M36.1 only | Python only |",
+             f"| Event kind | {left} | {right} | Matched | Text differs | {left} only | {right} only |",
              "|---|---:|---:|---:|---:|---:|---:|"]
     lines += [f"| {r['kind']} | {r['m36_1']} | {r['python']} | {r['matched']} | {r['text_differs']} | "
               f"{r['m36_1_only']} | {r['python_only']} |" for r in d["table"]]
@@ -88,14 +101,15 @@ def markdown(d: dict[str, Any]) -> str:
     if f:
         lines += ["", "## First difference", "",
                   f"* Kind: {f['kind']}, {f['status']}, at {_t(f['time'])}",
-                  f"* M36.1 ({_t(f['m36_1_time'])}, {f['m36_1_source']}): `{f['m36_1'] or '-'}`",
-                  f"* Python ({_t(f['python_time'])}): `{f['python'] or '-'}`",
+                  f"* {left} ({_t(f['m36_1_time'])}, {f['m36_1_source']}): `{f['m36_1'] or '-'}`",
+                  f"* {right} ({_t(f['python_time'])}): `{f['python'] or '-'}`",
                   f"* Where to look: {f['likely_cause'] or 'compare the lines just before it'}"]
     lines += ["", "## Settings", "",
-              f"* Time tolerance: {d['tolerance_seconds']} s (M36.1 runs every second, the replay every minute).",
-              f"* Matched time offsets (Python minus M36.1, seconds): {d['matched_time_offsets_seconds']}",
+              f"* Time tolerance: {d['tolerance_seconds']} s ({left} runs every second, the replay every minute).",
+              f"* Matched time offsets ({right} minus {left}, seconds): {d['matched_time_offsets_seconds']}",
               f"* Not compared: {', '.join(d['ignored_kinds'])}. `python_only` are lines M36.1 does not have "
-              "(the READY signal); risk previews depend on balance and spread modelling.",
+              "(the READY signal); risk previews depend on balance and spread modelling"
+              + ("." if left == "M36.1" else "; lifecycle and order lines depend on the live account and fills."),
               f"* Inputs: {json.dumps(d['inputs'], default=str)}",
               "", "All differences are in `differences.csv`. Kinds: " + ", ".join(n for n, _ in KINDS) + "."]
     return "\n".join(lines) + "\n"

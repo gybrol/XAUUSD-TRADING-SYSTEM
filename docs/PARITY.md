@@ -86,3 +86,35 @@ switch for them.
   date. Events in the first hour can differ if the liquidity map needs older bars than
   the tester provided. Compare from a day after the tester start if so.
 * **Exposure lines**: the first `SYMBOL_EXPOSURE` lifecycle line depends on the tester account.
+
+## Live (demo) run against a replay: `xauusd-bot live-vs-replay`
+
+The same comparison checks your demo run. While it runs, the live engine records its strategy
+log (sweeps, setup steps, observations) with the broker server time. After the period, download
+that period's history from the same terminal and replay it through the same engine:
+
+```powershell
+xauusd-bot download --from 2026-11-01 --to 2026-12-12 --output data\history   # start a month earlier: the replay needs the history before the period
+xauusd-bot live-vs-replay --data data\history --from 2026-12-01 --to 2026-12-12 --output reports\live_vs_replay
+```
+
+Exit 0 means identical, 1 means differences, and 2 means it was not run (no database, or no live lines in that period).
+The report uses the same files as `parity` (`parity_report.md`, `parity.json`, `differences.csv`), labelled
+**Live** and **Replay**. It uses the profile in `XLS_PARAMETERS_FILE` (or `--parameters`), so the replay runs
+with the settings the live engine used.
+
+Not compared by default: lifecycle and order lines, which depend on the live account and fills, plus
+risk previews, new-bar lines and the READY signal (`--include` adds them back).
+
+How to read it:
+
+* **Replay only** lines mean the live log has nothing at that time. Usually the engine was not running
+  or not connected. The report lists engine start times, and `xauusd-bot demo-report` counts
+  disconnections and restarts.
+* **Live only** or **text differs** usually means different bars. The terminal can correct a bar after
+  the live engine saw it, or a bar can arrive late. Download again and compare the candle named in the line.
+* After an engine restart, the live engine starts with no candidates. The replay keeps the state it built,
+  so setups in progress at a restart can differ.
+
+This checks that the live run is consistent with a replay. It is not a parity check against
+M36.1 (`xauusd-bot parity`), and it does not judge results.

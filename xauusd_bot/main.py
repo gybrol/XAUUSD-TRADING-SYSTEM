@@ -347,9 +347,69 @@ def _run_backtest_cli(args, params, data, built, cfg, start, end, out, progress,
     return 0
 
 
-def cmd_parity(args: argparse.Namespace) -> int:
+def _replay_setup(args: argparse.Namespace, settings: AppSettings):
+    """Parameters, history and simulated-broker settings shared by `parity` and `live-vs-replay`."""
     from .backtesting.historical_data import load_history, load_spec
     from .backtesting.runner import BacktestConfig
+
+    params = load_parameters(args.parameters or settings.parameters_file)
+    symbol = params.symbol or settings.symbol
+    data, built = load_history(Path(args.data), symbol)
+    cfg = BacktestConfig(symbol=symbol, balance=args.balance, spread_points=args.spread_points,
+                         allow_setup_reentry=settings.allow_setup_reentry)
+    spec = load_spec(Path(args.data), symbol)
+    if spec:
+        for f in ("digits", "point", "volume_min", "volume_max", "volume_step"):
+            setattr(cfg, f, spec[f])
+        cfg.contract_size, cfg.stops_level = spec["trade_contract_size"], spec["trade_stops_level"]
+    if cfg.spread_points is None and not any(b.spread for b in data[ALL_TIMEFRAMES[0]]):
+        cfg.spread_points = 0
+    return params, data, built, cfg
+
+
+def cmd_live_vs_replay(args: argparse.Namespace) -> int:
+    from .database.repository import Repository
+    from .parity.compare import compare_logs
+    from .parity.live import LIVE_IGNORED, LIVE_LIKELY_CAUSE, LIVE_MISSING_CAUSE, live_inputs, live_log
+    from .parity.report import python_log, write_parity_report
+
+    settings = AppSettings.from_env()
+    if not settings.db_path.exists():
+        print(f"No database at {settings.db_path}: the engine has not run here (check XLS_DB_PATH / xls.env).")
+        return 2
+    repo = Repository(settings.db_path)
+    params, data, built, cfg = _replay_setup(args, settings)
+    fixes = load_defect_fixes(args.parameters or settings.parameters_file)
+    start, end = _date(args.date_from), _date(args.date_to)
+    live = live_log(repo, start, end)
+    if not live:
+        print("The live database has no strategy log lines in that period (server time). Check --from/--to and "
+              "XLS_DB_PATH.")
+        return 2
+    ignored = set(LIVE_IGNORED)
+    for k in args.include or []:
+        ignored.discard(k)
+    try:
+        replay = python_log(params, data, start, end, cfg, trading=False, fixes=fixes)
+    except ValueError as exc:
+        print(f"Replay not run: {exc}")
+        return 2
+    res = compare_logs(live, replay, start, end, args.tolerance, frozenset(ignored))
+    inputs = live_inputs(repo, args.data, start, end) | {"built_from_m1": built, "defect_fixes_on": fixes.enabled()}
+    d = write_parity_report(res, Path(args.output), inputs, left="Live", right="Replay", causes=LIVE_LIKELY_CAUSE,
+                            right_only_cause=LIVE_MISSING_CAUSE)
+    for row in d["table"]:
+        print(f"{row['kind']:<16} live {row['m36_1']:>6}  replay {row['python']:>6}  matched {row['matched']:>6}")
+    if res.identical:
+        print(f"Identical. Report: {Path(args.output) / 'parity_report.md'}")
+        return 0
+    f = d["first_difference"]
+    print(f"{d['differences_total']} differences; first at {f['m36_1_time'] or f['python_time']}: {f['kind']} "
+          f"({f['status']}). Report: {Path(args.output) / 'parity_report.md'}")
+    return 1
+
+
+def cmd_parity(args: argparse.Namespace) -> int:
     from .parity.compare import DEFAULT_IGNORED, KINDS
     from .parity.ea_logs import parse_lifecycle_csv, parse_tester_journal
     from .parity.report import compare_with_python, write_parity_report
@@ -374,18 +434,7 @@ def cmd_parity(args: argparse.Namespace) -> int:
         ignored.discard(k)
 
     settings = AppSettings.from_env()
-    params = load_parameters(args.parameters or settings.parameters_file)
-    symbol = params.symbol or settings.symbol
-    data, built = load_history(Path(args.data), symbol)
-    cfg = BacktestConfig(symbol=symbol, balance=args.balance, spread_points=args.spread_points,
-                         allow_setup_reentry=settings.allow_setup_reentry)
-    spec = load_spec(Path(args.data), symbol)
-    if spec:
-        for f in ("digits", "point", "volume_min", "volume_max", "volume_step"):
-            setattr(cfg, f, spec[f])
-        cfg.contract_size, cfg.stops_level = spec["trade_contract_size"], spec["trade_stops_level"]
-    if cfg.spread_points is None and not any(b.spread for b in data[ALL_TIMEFRAMES[0]]):
-        cfg.spread_points = 0
+    params, data, built, cfg = _replay_setup(args, settings)
     start, end = _date(args.date_from), _date(args.date_to)
     try:
         res = compare_with_python(ea, params, data, start, end, cfg, args.tolerance, frozenset(ignored),
@@ -616,6 +665,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--parameters", help="the same inputs as the tester run (default: M36.1 parity)")
     p.add_argument("--output", default="reports/parity")
     p.set_defaults(func=cmd_parity)
+    p = sub.add_parser("live-vs-replay", help="compare the live (demo) engine's log with a replay of the same period")
+    p.add_argument("--data", default="data/history", help="history downloaded after the period, `xauusd-bot download`")
+    p.add_argument("--from", dest="date_from", required=True, help="start date (server time), YYYY-MM-DD")
+    p.add_argument("--to", dest="date_to", required=True, help="end date (server time), YYYY-MM-DD")
+    p.add_argument("--tolerance", type=int, default=90, help="seconds between matching events (default 90)")
+    p.add_argument("--include", action="append", choices=["risk_preview", "new_bar", "lifecycle", "order"],
+                   help="also compare these kinds (not compared by default)")
+    p.add_argument("--spread-points", type=int, default=None)
+    p.add_argument("--balance", type=float, default=10_000.0)
+    p.add_argument("--parameters", help="the profile the live engine used (default: XLS_PARAMETERS_FILE)")
+    p.add_argument("--output", default="reports/live_vs_replay")
+    p.set_defaults(func=cmd_live_vs_replay)
     args = parser.parse_args(argv)
     applied = load_env_file()
     setup_logging()
