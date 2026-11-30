@@ -30,6 +30,7 @@ from ..database.repository import DuplicateOrderError, Repository
 from ..risk.exposure import manual_exposure_allows_direction, other_ea_exposure, our_open_exposure
 from .modes import TradingMode
 from .orders import OrderRequest, OrderResult, filling_by_symbol
+from . import app_control
 from .stop_control import STOP_REASON, is_stopped, resume_trading, stop_all_trading, stop_info
 
 log = logging.getLogger(__name__)
@@ -74,9 +75,13 @@ class Proposal:
 class Executor:
     def __init__(self, params: M36Parameters, mode: TradingMode, repo: Repository, broker: TradingBroker,
                  symbol: str, approval_timeout_seconds: int = 60, clock: Callable[[], float] = time.time,
-                 sink: Callable[[str, str, str, Any], None] | None = None, allow_setup_reentry: bool = False):
+                 sink: Callable[[str, str, str, Any], None] | None = None, allow_setup_reentry: bool = False,
+                 app_controls: bool = False):
+        """``app_controls=True``: the trading mode and confidence threshold set from the phone / web app
+        (execution/app_control.py) apply. They can change the mode, and only raise the quality bar."""
         self.p = params
         self.mode = mode
+        self.app_controls = app_controls
         self.repo = repo
         self.broker = broker
         self.symbol = symbol
@@ -93,6 +98,24 @@ class Executor:
         self.last_result: dict | None = None
 
     # ------------------------------------------------------------------
+    def refresh_app_controls(self) -> None:
+        """Pick up a mode chosen in the app. Leaving MANUAL_APPROVAL drops any waiting approval."""
+        if not self.app_controls:
+            return
+        new = app_control.mode_override(self.repo)
+        if new is not None and new is not self.mode:
+            if self.mode is TradingMode.MANUAL_APPROVAL:
+                self._drop_proposal(f"mode changed to {new.value}")
+                self.proposal = None
+            self.mode = new
+
+    @property
+    def min_confidence(self) -> int:
+        """Quality needed before MANUAL_APPROVAL proposes or FULL_AUTO sends (never below M36.1's 70)."""
+        if not self.app_controls:
+            return self.p.minimum_quality_score
+        return app_control.confidence(self.repo, self.p.minimum_quality_score)
+
     @property
     def paused(self) -> bool:
         """True while the emergency STOP ALL TRADING latch is set (execution/stop_control.py)."""
@@ -119,6 +142,7 @@ class Executor:
 
     # ------------------------------------------------------------------
     def process_commands(self) -> None:
+        self.refresh_app_controls()
         for cmd in self.repo.pending_commands():
             kind, setup_id, payload = cmd["kind"], cmd["setup_id"], cmd["payload"]
             if kind == "PAUSE":  # STOP ALL TRADING (the API has normally set the latch already)
@@ -185,6 +209,11 @@ class Executor:
                 f" | lots {rp.volume:.2f} | RR {rp.reward_risk:.2f} | mode {self.mode.value}")
 
         if self.mode is TradingMode.SIGNAL_ONLY:
+            return
+        if score < self.min_confidence:  # app confidence threshold; equals M36.1's 70 without the app
+            self._drop_proposal(f"quality {score} is below the confidence threshold {self.min_confidence}")
+            self._blocked(strategy, setup_id, f"Quality {score}/100 is below the app confidence threshold "
+                                              f"{self.min_confidence}/100")
             return
         if self.mode is TradingMode.MANUAL_APPROVAL:
             if setup_id in self.rejected_setups:
@@ -327,6 +356,7 @@ class Executor:
 
     # ------------------------------------------------------------------
     def status(self, account: AccountSnapshot | None, terminal: TerminalSnapshot | None) -> dict:
+        self.refresh_app_controls()
         blockers = self.blockers(account, terminal)
         pr = self.proposal
         return {
@@ -341,6 +371,8 @@ class Executor:
             "blockers": blockers,
             "approval_timeout_seconds": self.approval_timeout,
             "allow_setup_reentry": self.allow_setup_reentry,
+            "app_controls": self.app_controls,
+            "min_confidence": self.min_confidence,
             "proposal": None if pr is None else pr.to_dict() | {
                 "approved": pr.approved_utc is not None,
                 "rejected": pr.setup_id in self.rejected_setups,
