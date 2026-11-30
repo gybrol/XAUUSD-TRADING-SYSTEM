@@ -210,3 +210,57 @@ def test_d2_with_d5_on_the_original_history_is_superseded_by_a_later_m5_sweep():
                                          d5_strongest_sweep_source=True))
     assert both.order_results == []
     assert any(f"SETUP_PDH_PERIOD_M5_{SETUP_START} | SUPERSEDED" in m for _, _, m in both.strategy_log)
+
+
+# --- D6: an opposite M1 candidate no longer blocks M5/M15/M30 (decision: "Stop M1 blocking trades") ----------
+
+def _quality_context(fixes):
+    from test_quality_engine import activate, bare_context
+    ctx = bare_context()
+    ctx.fixes = fixes
+    return ctx, activate
+
+
+def test_d6_off_an_opposite_m1_candidate_blocks_m5_as_in_m36():
+    ctx, activate = _quality_context(NONE)
+    activate(ctx, M5, bearish=True)
+    activate(ctx, M1, bearish=False)
+    assert ctx.has_opposing_active_setup(M5)
+    assert ctx.score(M5).final == 0 and ctx.score(M5).zero_reason.startswith("SYMBOL-WIDE DIRECTION CONFLICT")
+
+
+def test_d6_on_m1_no_longer_blocks_but_entry_timeframes_still_block_each_other_and_m1():
+    ctx, activate = _quality_context(fix(d6_m1_does_not_block_entry_timeframes=True))
+    activate(ctx, M5, bearish=True)
+    activate(ctx, M1, bearish=False)
+    assert not ctx.has_opposing_active_setup(M5) and ctx.score(M5).final > 0
+    assert ctx.has_opposing_active_setup(M1)  # M1 itself unchanged (and it never trades anyway)
+    activate(ctx, M30, bearish=False)
+    assert ctx.has_opposing_active_setup(M5) and ctx.has_opposing_active_setup(M30)  # real conflict stays
+
+
+def _m5_ready_with_opposite_m1(fixes):
+    from _trading import Market
+    from test_execution import AUTO
+    from xauusd_bot.execution.modes import TradingMode
+    mk = Market(params=AUTO)
+    mk.strategy.fixes = fixes
+    a = mk.strategy.analysis[M1]
+    a.candidate_active, a.candidate_bearish, a.setup_phase = True, False, "WAIT POST-SWEEP DISPLACEMENT"
+    mk.run(mk.executor(TradingMode.FULL_AUTO))
+    return mk
+
+
+def test_d6_end_to_end_off_the_m5_sell_is_blocked():
+    mk = _m5_ready_with_opposite_m1(NONE)
+    assert mk.broker.sent == []
+    assert mk.strategy.risk[M5].reason == "SYMBOL-WIDE DIRECTION CONFLICT - WAIT FOR RESOLUTION"
+    assert mk.strategy.snapshot()["symbol_conflict"] is True
+
+
+def test_d6_end_to_end_on_the_m5_sell_is_sent_and_m1_stays_display_only():
+    mk = _m5_ready_with_opposite_m1(fix(d6_m1_does_not_block_entry_timeframes=True))
+    assert len(mk.broker.sent) == 1 and mk.broker.sent[0].comment == "XLS M36 M5"
+    assert mk.strategy.risk[M5].reason == "ORDER EXECUTED"
+    assert mk.strategy.analysis[M1].candidate_active and mk.strategy.selection.scores[M1].final == 0
+    assert mk.strategy.snapshot()["symbol_conflict"] is False

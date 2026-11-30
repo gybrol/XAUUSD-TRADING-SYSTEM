@@ -272,7 +272,10 @@ class Executor:
         attempt = len(earlier) + 1
         try:
             order_id = self.repo.begin_order(setup_id, tf.value, "SELL" if sell else "BUY", rp.volume, rp.stop_loss,
-                                             rp.take_profit, self.mode.value, request.to_dict(), server_now, attempt)
+                                             rp.take_profit, self.mode.value,
+                                             request.to_dict() | {"planned_risk_money": rp.risk_money,
+                                                                  "planned_reward_risk": rp.reward_risk},
+                                             server_now, attempt)
         except DuplicateOrderError:
             self._blocked(strategy, setup_id, "An order was already sent for this setup ID (idempotency guard)")
             return

@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.11.0 - D6 switch: an opposite M1 candidate no longer blocks trades (off by default)
+
+Added
+* `d6_m1_does_not_block_entry_timeframes` in `[defect_fixes]`, from your decision "Stop M1 blocking trades".
+  When on, an active opposite-direction M1 candidate is not a symbol-wide direction conflict for M5/M15/M30:
+  it no longer zeroes their quality score or fails their risk preview, and the snapshot's `symbol_conflict`
+  flag ignores M1. M1 still never trades. Off = exact M36.1 behaviour; the parity profile lists it as false.
+* 4 new unit tests (315 in total): the switch off reproduces M36.1 (an opposite M1 candidate blocks a ready M5
+  sell); on, the same M5 sell is sent while M1 stays active and display-only; real conflicts among M5/M15/M30
+  still block.
+
+Checked here
+* On the crafted test history the backtest result is the same with the switch on or off (one trade); that
+  history has no opposite M1 candidate. Its effect on real XAUUSDm history is not measured yet.
+
+## 0.10.0 - Phase 10: performance by side, timeframe and liquidity source
+
+Added
+* `audit/performance.py`: `source_group`, `trade_context` and `breakdown`. Closed trades are grouped overall,
+  by side, by entry timeframe and by liquidity source, each with trades, wins, win rate, net, profit factor,
+  average R and average planned reward/risk (brief part 16).
+* The executor stores `planned_risk_money` and `planned_reward_risk` in the order record it keeps (the request
+  sent to the broker is unchanged). `Repository.accepted_orders()` reads them back.
+* The engine snapshot's performance part has a `breakdown`, and each recent trade carries its `setup_id` and
+  `source`. Both dashboards show a breakdown table and a Source column in the trade list.
+* Backtest `summary.json` has `breakdown`; `report.md` has a "Long/short, timeframe and liquidity source" table.
+* 8 new unit tests and one extended (311 in total).
+
+Not estimated
+* R needs the planned risk. A trade without it (no matching order of this bot, or an order stored before
+  0.10.0) shows `-` for R and planned RR and is grouped under source "Unknown". The number of trades with a
+  known R is shown next to the average.
+
+No strategy change. Trading defaults unchanged (auto trading off, demo only).
+
 ## 0.9.0 - Phase 9: M36.1 defect switches (all off by default)
 
 Added

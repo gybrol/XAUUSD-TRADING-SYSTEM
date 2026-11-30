@@ -108,6 +108,9 @@ def test_engine_publishes_chart_performance_and_guard_events(tmp_path):
     snap = eng.cycle(utc_now=end + 60)
     assert snap["daily_guard"]["reason"] == "DAILY LOSS LIMIT REACHED"
     assert snap["performance"]["summary"]["net"] == -400.0
+    b = snap["performance"]["breakdown"]  # no order of ours for position 9: source unknown, R not guessed
+    assert b["side"]["SELL"]["net"] == -400.0 and list(b["source"]) == ["Unknown"] and b["overall"]["average_r"] is None
+    assert snap["performance"]["trades"][0]["source"] is None
     assert [e["event"] for e in repo.events(category="RISK")] == ["DAILY_GUARD_BLOCKED"]
 
 

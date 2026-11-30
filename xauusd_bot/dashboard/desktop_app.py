@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 from xauusd_bot.dashboard.client import (
     ANALYSIS_COLUMNS,
     ORDER_COLUMNS,
+    BREAKDOWN_COLUMNS,
     TRADE_COLUMNS,
     QUALITY_COLUMNS,
     RISK_COLUMNS,
@@ -44,6 +45,7 @@ from xauusd_bot.dashboard.client import (
     approve_payload,
     exposure_rows,
     order_rows,
+    breakdown_rows,
     performance_rows,
     proposal,
     proposal_text,
@@ -200,6 +202,9 @@ class MainWindow(QMainWindow):
         pl.addWidget(QLabel("This bot's closed trades (last 30 days, by magic number)"))
         self.perf_table = _table(["Item", "Value"])
         pl.addWidget(self.perf_table)
+        pl.addWidget(QLabel("Long/short, timeframe and liquidity source (R = net / risk planned at entry)"))
+        self.breakdown_table = _table(BREAKDOWN_COLUMNS)
+        pl.addWidget(self.breakdown_table)
         self.trade_table = _table(TRADE_COLUMNS)
         pl.addWidget(self.trade_table, 1)
         tabs.addTab(perf, "Performance")
@@ -378,6 +383,7 @@ class MainWindow(QMainWindow):
         tf = self.chart_tf.currentText()
         self.chart.set_data(self.client.chart(tf, int(self.chart_bars.currentText())), overlays(snap, tf), digits)
         _fill(self.perf_table, [list(r) for r in performance_rows(snap)])
+        _fill(self.breakdown_table, breakdown_rows((snap.get("performance") or {}).get("breakdown")))
         _fill(self.trade_table, trade_rows(snap))
         self._refresh_alerts()
         self.selection_label.setText(selection_text(snap))

@@ -86,7 +86,7 @@ class M36Strategy:
         self._sink("QUALITY", "QUALITY_SCORE", f"QUALITY | {line}", {"timeframe": tf.value})
 
     def context(self, market: MarketView) -> QualityContext:
-        return QualityContext(self.params, self.analysis, self.risk, self.sweeps.sweeps, market)
+        return QualityContext(self.params, self.analysis, self.risk, self.sweeps.sweeps, market, self.fixes)
 
     # ------------------------------------------------------------------
     def htf_bias(self) -> int:
@@ -149,7 +149,8 @@ class M36Strategy:
                 for tf, a in self.analysis.items()
             ],
             "candidates": candidates,
-            "symbol_conflict": len({c["direction"] for c in candidates if c["active"]}) > 1,
+            "symbol_conflict": len({c["direction"] for c in candidates if c["active"] and not (
+                self.fixes.d6_m1_does_not_block_entry_timeframes and c["timeframe"] == Timeframe.M1.value)}) > 1,
             "selection": self.selection.to_dict(),
             "minimum_quality_score": self.params.minimum_quality_score,
             "quality_audit": list(self.audit.lines),

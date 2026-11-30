@@ -285,7 +285,27 @@ def order_rows(snap: dict[str, Any]) -> list[list[Any]]:
 
 # --- Phase 5: performance and alerts ----------------------------------------------
 TRADE_COLUMNS = ["Position", "Side", "Lots", "Opened (server)", "Open price", "Closed (server)", "Close price",
-                 "Net", "Exit", "Comment"]
+                 "Net", "Exit", "Source", "Comment"]
+BREAKDOWN_COLUMNS = ["Group", "Value", "Trades", "Win rate", "Net", "Profit factor", "Average R",
+                     "Average planned RR"]
+BREAKDOWN_GROUPS = (("side", "Side"), ("timeframe", "Timeframe"), ("source", "Liquidity source"))
+
+
+def breakdown_rows(breakdown: dict[str, Any] | None) -> list[list[Any]]:
+    """Rows for the long/short, timeframe and liquidity-source table. '-' where a figure is unknown."""
+    if not breakdown:
+        return []
+
+    def row(group: str, value: str, g: dict) -> list[Any]:
+        pf = "-" if g.get("profit_factor") is None else f"{g['profit_factor']:.2f}"
+        r = "-" if g.get("average_r") is None else f"{g['average_r']:+.2f} R ({g['r_known']}/{g['trades']})"
+        rr = "-" if g.get("average_planned_rr") is None else f"{g['average_planned_rr']:.2f}"
+        return [group, value, g["trades"], f"{g['win_rate']:.1f} %", f"{g['net']:,.2f}", pf, r, rr]
+
+    rows = [row("All", "All trades", breakdown["overall"])]
+    for key, label in BREAKDOWN_GROUPS:
+        rows += [row(label, value, g) for value, g in (breakdown.get(key) or {}).items()]
+    return rows
 
 
 def performance_rows(snap: dict[str, Any]) -> list[tuple[str, str]]:
@@ -311,7 +331,7 @@ def trade_rows(snap: dict[str, Any]) -> list[list[Any]]:
     digits = (snap.get("symbol_spec") or {}).get("digits", 2)
     return [[t["position_id"], t["side"], f"{t['volume']:.2f}", _t(t["open_time"]), fmt_price(t["open_price"], digits),
              _t(t["close_time"]), fmt_price(t["close_price"], digits), f"{t['net']:,.2f}", t["exit_reason"],
-             t["comment"]] for t in (snap.get("performance") or {}).get("trades", [])]
+             t.get("source") or "-", t["comment"]] for t in (snap.get("performance") or {}).get("trades", [])]
 
 
 def alert_text(a: dict[str, Any]) -> str:

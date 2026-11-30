@@ -108,3 +108,71 @@ def performance(trades: list[ClosedTrade], day_start: int) -> Performance:
             p.today_trades += 1
     p.today_net = round(p.today_net, 2)
     return p
+
+
+# --- breakdowns (brief part 16: long/short, by timeframe, by liquidity source, average R) -------------
+
+SOURCE_GROUPS = (("PDH", "Previous day"), ("PDL", "Previous day"), ("ASIAN", "Asian session"),
+                 ("H1 SWING", "H1 swing"), ("M15 SWING", "M15 swing"))
+
+
+def source_group(setup_id: str) -> str:
+    """``SETUP_<level name>_PERIOD_<TF>_<time>`` -> liquidity source group."""
+    name = setup_id.removeprefix("SETUP_").split("_PERIOD_")[0]
+    for key, group in SOURCE_GROUPS:
+        if key in name:
+            return group
+    return "Unknown"
+
+
+def trade_context(orders: list[dict]) -> dict[int, dict]:
+    """Position ID -> setup details, from this bot's accepted orders.
+
+    For a market order MT5 opens the position with the order's ticket as position ID.
+    """
+    ctx: dict[int, dict] = {}
+    for o in orders:
+        ticket = o.get("order_ticket")
+        if not ticket:
+            continue
+        req = o.get("request") or {}
+        ctx[int(ticket)] = {"setup_id": o["setup_id"], "timeframe": o["timeframe"],
+                            "source": source_group(o["setup_id"]),
+                            "risk_money": req.get("planned_risk_money"),
+                            "planned_reward_risk": req.get("planned_reward_risk")}
+    return ctx
+
+
+def _group_stats(trades: list[ClosedTrade], ctx: dict[int, dict]) -> dict:
+    wins = [t.net for t in trades if t.net > 0]
+    losses = [t.net for t in trades if t.net < 0]
+    rs = [t.net / ctx[t.position_id]["risk_money"] for t in trades
+          if ctx.get(t.position_id, {}).get("risk_money")]
+    planned = [ctx[t.position_id]["planned_reward_risk"] for t in trades
+               if ctx.get(t.position_id, {}).get("planned_reward_risk")]
+    gp, gl = sum(wins), sum(losses)
+    return {"trades": len(trades), "wins": len(wins),
+            "win_rate": round(100.0 * len(wins) / len(trades), 1) if trades else 0.0,
+            "net": round(sum(t.net for t in trades), 2),
+            "profit_factor": round(gp / -gl, 2) if gl < 0 else None,
+            "average_r": round(sum(rs) / len(rs), 2) if rs else None, "r_known": len(rs),
+            "average_planned_rr": round(sum(planned) / len(planned), 2) if planned else None}
+
+
+def breakdown(trades: list[ClosedTrade], ctx: dict[int, dict]) -> dict:
+    """Overall, by side, by entry timeframe and by liquidity source. R = net / planned risk at entry."""
+    def by(key) -> dict:
+        groups: dict[str, list[ClosedTrade]] = {}
+        for t in trades:
+            groups.setdefault(key(t), []).append(t)
+        return {k: _group_stats(v, ctx) for k, v in sorted(groups.items())}
+
+    def tf(t: ClosedTrade) -> str:
+        if t.position_id in ctx:
+            return ctx[t.position_id]["timeframe"]
+        return t.comment.rsplit(" ", 1)[-1] if t.comment.startswith("XLS M36 ") else "Unknown"
+
+    return {"overall": _group_stats(trades, ctx),
+            "side": by(lambda t: t.side),
+            "timeframe": by(tf),
+            "source": by(lambda t: ctx.get(t.position_id, {}).get("source", "Unknown"))}
