@@ -34,6 +34,7 @@ from xauusd_bot.dashboard.client import (
     risk_rows,
     selection_text,
     setup_rows,
+    stop_text,
     sweep_rows,
     trade_rows,
     ApiClient,
@@ -62,12 +63,14 @@ def render_trading(snap: dict, digits: int) -> None:
     st.subheader("Trading")
     c1, c2, c3 = st.columns([2, 1, 1])
     c1.write(f"**Mode:** {trading.get('mode')} | **InpEnableAutoTrading:** "
-             f"{'ON' if trading.get('enable_auto_trading') else 'OFF'} | **Paused:** "
-             f"{'YES' if trading.get('paused') else 'no'}")
-    if c2.button("Pause new orders", disabled=bool(trading.get("paused"))):
-        _send("PAUSE")
-    if c3.button("Resume", disabled=not trading.get("paused")):
-        _send("RESUME")
+             f"{'ON' if trading.get('enable_auto_trading') else 'OFF'} | **Emergency stop:** "
+             f"{'ON' if trading.get('paused') else 'off'}")
+    c2.caption("STOP ALL TRADING is in the sidebar, on every view.")
+    if trading.get("paused"):
+        typed = c3.text_input("Type RESUME TRADING to resume", key="resume_confirm")
+        if c3.button("Resume trading", disabled=typed.strip().upper() != "RESUME TRADING"):
+            ok, message = client.resume_trading(typed)
+            (st.success if ok else st.error)(message)
 
     pr = proposal(snap)
     if pr and not pr.get("rejected"):
@@ -300,8 +303,12 @@ def render() -> None:
     if age is not None and age > STALE_AFTER_SECONDS:
         st.error(f"Snapshot is {age:.0f}s old. The engine may have stopped.")
     trading = snap.get("trading") or {}
+    stopped = stop_text(snap)
+    if stopped:
+        st.error(stopped)
     if trading.get("can_send"):
-        st.error(f"ORDERS CAN BE SENT: mode {trading.get('mode')} on a DEMO account. Use Pause to stop new orders.")
+        st.error(f"ORDERS CAN BE SENT: mode {trading.get('mode')} on a DEMO account. "
+                 "Use STOP ALL TRADING in the sidebar to block every new order.")
     else:
         st.info("No orders can be sent right now: " + "; ".join(trading.get("blockers") or ["unknown"]) +
                 ". Strategy runs in M36.1 parity mode, known defects included.")
@@ -331,6 +338,12 @@ def render() -> None:
 
 
 with st.sidebar:
+    # Outside render(): it works even when there is no snapshot (engine restarting or stopped).
+    if st.button("STOP ALL TRADING", type="primary", width="stretch",
+                 help="Blocks every new order at once and cancels any pending approval. Survives restarts. "
+                      "Open positions keep their SL/TP. Resume needs a typed confirmation."):
+        ok, message = client.stop_all_trading("STOP ALL TRADING button (web)")
+        (st.success if ok else st.error)(message)
     st.radio("View", VIEWS, key="view")
     st.caption("Refreshes every 2 seconds. Times are broker server time unless marked UTC.")
 

@@ -6,7 +6,9 @@ than exposing the port.
 
 The only write endpoint is ``POST /api/commands``: APPROVE, REJECT, PAUSE, RESUME. It
 queues the command; the engine checks and answers it on its next cycle, so the engine
-stays the single process that can send orders. If ``XLS_API_TOKEN`` is set, the
+stays the single process that can send orders. PAUSE is the emergency STOP ALL TRADING:
+the API also sets the stop latch itself, so it holds at once even while the engine is
+restarting. RESUME must carry ``confirm: "RESUME TRADING"``. If ``XLS_API_TOKEN`` is set, the
 command endpoint requires it in the ``X-API-Token`` header.
 """
 
@@ -23,6 +25,7 @@ from .. import PHASE, __version__
 from ..audit.alerts import CATEGORIES as ALERT_CATEGORIES
 from ..audit.alerts import alerts_from_events
 from ..database.repository import COMMAND_KINDS, Repository
+from ..execution.stop_control import stop_all_trading
 
 
 class Command(BaseModel):
@@ -31,6 +34,8 @@ class Command(BaseModel):
     volume: float | None = None
     stop_loss: float | None = None
     take_profit: float | None = None
+    confirm: str | None = None
+    reason: str | None = None
 
 
 def create_app(repo: Repository, api_token: str | None = None) -> FastAPI:
@@ -93,6 +98,11 @@ def create_app(repo: Repository, api_token: str | None = None) -> FastAPI:
             if None in (cmd.volume, cmd.stop_loss, cmd.take_profit):
                 raise HTTPException(status_code=422, detail="volume, stop_loss and take_profit are required")
             payload = {"volume": cmd.volume, "stop_loss": cmd.stop_loss, "take_profit": cmd.take_profit}
+        elif kind == "PAUSE":
+            stop_all_trading(repo, "dashboard", cmd.reason or "")
+            payload = {"reason": cmd.reason or ""}
+        elif kind == "RESUME":
+            payload = {"confirm": cmd.confirm or ""}
         command_id = repo.add_command(kind, cmd.setup_id, payload)
         return {"command_id": command_id, "status": "PENDING",
                 "note": "The engine checks and answers this command on its next cycle."}

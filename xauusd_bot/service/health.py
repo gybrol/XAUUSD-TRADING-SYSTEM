@@ -58,7 +58,9 @@ def health_report(settings: AppSettings, repo: Repository, now: float | None = N
         trading = snap.get("trading") or {}
         add("mode", OK, f"{trading.get('mode', '?')}, orders {'possible' if trading.get('can_send') else 'off'}")
         if trading.get("paused"):
-            add("paused", WARN, "trading is paused from a dashboard")
+            stop = trading.get("stop") or {}
+            add("paused", WARN, f"EMERGENCY STOP is on since {stop.get('since_utc') or '?'} "
+                                f"(from {stop.get('source') or '?'}): no new orders")
         guard = snap.get("daily_guard") or {}
         if guard and guard.get("ok") is False:
             add("daily_guard", WARN, guard.get("reason") or "daily guard blocks trading")

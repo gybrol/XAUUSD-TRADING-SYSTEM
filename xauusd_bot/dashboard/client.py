@@ -43,6 +43,17 @@ class ApiClient:
             return False, f"API returned {r.status_code}: {r.text[:200]}"
         return True, f"Command #{r.json()['command_id']} queued; the engine answers it within a second."
 
+    def stop_all_trading(self, reason: str = "") -> tuple[bool, str]:
+        """Emergency stop. The API sets the stop at once, even while the engine is restarting."""
+        ok, message = self.command("PAUSE", reason=reason)
+        if ok:
+            return True, "STOP ALL TRADING is set: no new orders will be sent until you resume."
+        return False, f"{message}. Stop from the VPS instead: `xauusd-bot stop-trading` (or stop_trading.ps1)."
+
+    def resume_trading(self, confirmation: str) -> tuple[bool, str]:
+        """Needs the exact text RESUME TRADING; the engine refuses anything else."""
+        return self.command("RESUME", confirm=confirmation)
+
     def alerts(self, after_id: int = 0, limit: int = 50) -> list[dict]:
         try:
             r = requests.get(f"{self.base_url}/api/alerts", params={"after_id": after_id, "limit": limit},
@@ -218,8 +229,19 @@ def trading_text(snap: dict[str, Any]) -> str:
         return "-"
     text = f"{t.get('mode')} | InpEnableAutoTrading {'ON' if t.get('enable_auto_trading') else 'OFF'}"
     if t.get("paused"):
-        text += " | PAUSED"
+        text += " | STOPPED"
     return text
+
+
+def stop_text(snap: dict[str, Any]) -> str | None:
+    """Banner text while the emergency stop is on, else None."""
+    t = snap.get("trading") or {}
+    if not t.get("paused"):
+        return None
+    s = t.get("stop") or {}
+    why = f": {s['reason']}" if s.get("reason") else ""
+    return (f"ALL TRADING STOPPED since {s.get('since_utc') or '?'} (from {s.get('source') or '?'}{why}). "
+            "No new orders. Open positions keep their stop loss and take profit.")
 
 
 def risk_rows(snap: dict[str, Any]) -> list[list[Any]]:

@@ -478,6 +478,39 @@ def cmd_health(args: argparse.Namespace) -> int:
     return exit_code(report)
 
 
+def cmd_stop_trading(args: argparse.Namespace) -> int:
+    """Emergency STOP ALL TRADING straight in the database: needs neither the engine nor the API."""
+    from .database.repository import Repository
+    from .execution.stop_control import stop_all_trading, stop_info
+
+    settings = AppSettings.from_env()
+    settings.db_path.parent.mkdir(parents=True, exist_ok=True)
+    repo = Repository(settings.db_path)
+    newly = stop_all_trading(repo, "command line", args.reason or "")
+    info = stop_info(repo) or {}
+    print(("STOP ALL TRADING is now ON" if newly else "STOP ALL TRADING was already ON")
+          + f" (since {info.get('since_utc')}, from {info.get('source')}). The engine sends no new order "
+          "from its next cycle; open positions keep their stop loss and take profit.")
+    return 0
+
+
+def cmd_resume_trading(args: argparse.Namespace) -> int:
+    from .database.repository import Repository
+    from .execution.stop_control import RESUME_CONFIRMATION, is_stopped, resume_trading
+
+    settings = AppSettings.from_env()
+    if not settings.db_path.exists():
+        print(f"No database at {settings.db_path}.")
+        return 2
+    repo = Repository(settings.db_path)
+    if not is_stopped(repo):
+        print("Trading is not stopped.")
+        return 0
+    ok, message = resume_trading(repo, "command line", RESUME_CONFIRMATION if args.confirm else None)
+    print(message if ok else "Still stopped. Add --confirm to resume trading.")
+    return 0 if ok else 1
+
+
 def cmd_backup(_: argparse.Namespace) -> int:
     from .service.backup import backup_database
 
@@ -536,6 +569,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_health)
     sub.add_parser("backup", help="back up the database now").set_defaults(func=cmd_backup)
+    p = sub.add_parser("stop-trading", help="EMERGENCY: block every new order now (works without engine or API)")
+    p.add_argument("--reason", default="", help="kept with the stop and shown in the dashboards")
+    p.set_defaults(func=cmd_stop_trading)
+    p = sub.add_parser("resume-trading", help="lift the emergency stop (needs --confirm)")
+    p.add_argument("--confirm", action="store_true", help="yes, resume trading")
+    p.set_defaults(func=cmd_resume_trading)
     p = sub.add_parser("parity", help="compare M36.1's Strategy Tester log with the Python replay")
     p.add_argument("--ea-journal", action="append", help="Strategy Tester agent log (repeat for several days)")
     p.add_argument("--ea-lifecycle", help="XLS_M36_<symbol>_lifecycle.csv from the tester's Common Files")

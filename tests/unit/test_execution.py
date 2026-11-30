@@ -130,11 +130,14 @@ def test_send_exception_keeps_setup_locked():
 def test_pause_and_resume_commands():
     mk = Market(params=AUTO)
     ex = mk.executor(TradingMode.FULL_AUTO)
-    mk.repo.add_command("PAUSE")
+    mk.repo.add_command("PAUSE")  # = STOP ALL TRADING
     mk.run(ex)
     assert ex.paused and mk.broker.sent == []
-    assert lifecycle(mk) == [("EXECUTION_BLOCKED", "Trading is paused from a dashboard")]
-    mk.repo.add_command("RESUME")
+    assert lifecycle(mk) == [("EXECUTION_BLOCKED", "EMERGENCY STOP is on: all new orders are blocked")]
+    mk.repo.add_command("RESUME")  # without the confirmation: refused, still stopped
+    mk.run(ex)
+    assert ex.paused and mk.broker.sent == []
+    mk.repo.add_command("RESUME", payload={"confirm": "RESUME TRADING"})
     mk.run(ex)
     assert not ex.paused and len(mk.broker.sent) == 1
 

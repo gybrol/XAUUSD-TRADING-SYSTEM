@@ -90,7 +90,7 @@ pins each one. Fixes will come as separate switches, each approved by you, off b
   or restart can never resend it. M36.1 could re-enter the same setup after its first trade closed, if the setup was
   recreated from the same sweep (defect D4); this guard prevents that. Set `XLS_ALLOW_SETUP_REENTRY=true` for the
   EA's behaviour (each re-entry is a new numbered attempt; an order with an unknown outcome still blocks).
-* A **Pause new orders** button on both dashboards. Nothing ever closes or modifies positions: M36.1 has no trade
+* An emergency **STOP ALL TRADING** control (Phase 12, see below). Nothing ever closes or modifies positions: M36.1 has no trade
   management, and neither has this bot.
 * `EXECUTION_BLOCKED` and the risk-preview log line are recorded when they change, not every second.
 * If the order call itself fails with an exception, the outcome is unknown; the setup stays locked and the event log
@@ -159,6 +159,24 @@ Switches for defects D2, D3, D4, D5 and D6 (added in 0.11.0), **all off by defau
 `[defect_fixes]` section of your profile. The engine logs `DEFECT_FIXES_ON` when any is on, and backtest and
 parity reports list them. Source: `config/defect_fixes.py`. What each one changes, and how they interact:
 [`docs/DEFECT_SWITCHES.md`](docs/DEFECT_SWITCHES.md).
+
+### Phase 12 additions (emergency STOP ALL TRADING)
+
+One stop latch, kept in the database, that blocks **every new order**:
+
+| From | How | Needs the engine? |
+|---|---|---|
+| Web dashboard | red **STOP ALL TRADING** button in the sidebar, on every view | no (the API sets the stop itself) |
+| Desktop dashboard | red **STOP ALL TRADING** button above the tabs | no (same) |
+| VPS command line | `xauusd-bot stop-trading --reason "..."` or `deploy\windows\stop_trading.ps1` | no, nor the API |
+
+While it is on: no order is sent in any mode, an approval waiting in MANUAL_APPROVAL is cancelled, both
+dashboards show a red "ALL TRADING STOPPED" banner (when, from where, why), a CRITICAL alert is raised (also by
+Telegram if set up), and `xauusd-bot health` warns. It survives engine restarts and reboots. It does **not**
+close open positions: their stop loss and take profit stay at the broker. To resume, type `RESUME TRADING` in
+a dashboard, or run `xauusd-bot resume-trading --confirm` / `resume_trading.ps1`. Every other safeguard
+(auto-trading switch, demo-only, daily guard, exposure checks) still applies after a resume.
+Source: `execution/stop_control.py`.
 
 ### Phase 10 additions (performance breakdowns)
 
@@ -285,7 +303,8 @@ Please send the `check*.json` files and the `compare_levels.py` output back; Pha
 | E2 | Run the M36.1 EA (validation build, auto trading off) on the same demo chart | When both show the same READY setup, entry, SL, TP, lots and RR match the EA dashboard, or every difference is explained |
 | E3 | Place a manual BUY on XAUUSDm by hand, wait for a SELL setup | Risk engine shows `MANUAL BUY EXPOSURE CONFLICTS WITH EA SELL - BLOCKED`; nothing sent |
 | E4 | Demo trading enabled, `MANUAL_APPROVAL`: approve one READY trade | One position in MT5 with magic 9261109, comment `XLS M36 <TF>`, SL/TP as shown; `ORDER_ACCEPTED` in the lifecycle log and CSV |
-| E5 | Press **Reject** on the next proposal; then **Pause** and wait for another | Rejected setup never sent; while paused, `EXECUTION_BLOCKED Trading is paused` and nothing sent |
+| E5 | Press **Reject** on the next proposal; then **STOP ALL TRADING** and wait for another | Rejected setup never sent; while stopped, `EXECUTION_BLOCKED EMERGENCY STOP is on: all new orders are blocked` and nothing sent; a red banner on both dashboards; resume only after typing `RESUME TRADING` |
+| E5b | With the engine **stopped**, run `deploy\windows\stop_trading.ps1`, then start the engine | The dashboards show ALL TRADING STOPPED from the command line; nothing is sent until `resume_trading.ps1` |
 | E6 | While our position is open, wait for another READY setup | `EXECUTION_BLOCKED This EA already has an open position...` |
 | E7 | Log in to a real account with demo trading enabled | `Can send orders: NO`, nothing sent |
 | E8 | During E4-E6, keep both dashboards open | Chart shows the setup's FVG and the entry / SL / TP lines, then the position; alerts appear for approval and order; after the trade closes it appears under Performance with the right net result |

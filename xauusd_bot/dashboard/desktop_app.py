@@ -53,6 +53,7 @@ from xauusd_bot.dashboard.client import (
     risk_rows,
     selection_text,
     setup_rows,
+    stop_text,
     sweep_rows,
     trade_rows,
     ApiClient,
@@ -105,6 +106,18 @@ class MainWindow(QMainWindow):
         self.alert.setStyleSheet("background:#b3261e;color:white;padding:6px;font-weight:600")
         self.alert.hide()
         layout.addWidget(self.alert)
+        top = QHBoxLayout()
+        self.stop_btn = QPushButton("STOP ALL TRADING")
+        self.stop_btn.setToolTip("Blocks every new order at once and cancels any pending approval. Survives "
+                                 "restarts. Open positions keep their SL/TP. Resume needs a typed confirmation.")
+        self.stop_btn.setStyleSheet("background:#b3261e;color:white;font-weight:700;padding:8px 18px")
+        self.stop_btn.clicked.connect(self._stop_all)
+        self.stop_label = QLabel("")
+        self.stop_label.setWordWrap(True)
+        self.stop_label.setStyleSheet("color:#b3261e;font-weight:700")
+        top.addWidget(self.stop_btn)
+        top.addWidget(self.stop_label, 1)
+        layout.addLayout(top)
 
         prices = QHBoxLayout()
         self.price_labels: dict[str, QLabel] = {}
@@ -139,11 +152,14 @@ class MainWindow(QMainWindow):
         self.trading_label.setWordWrap(True)
         tl.addWidget(self.trading_label)
         buttons = QHBoxLayout()
-        self.pause_btn = QPushButton("Pause new orders")
-        self.resume_btn = QPushButton("Resume")
-        self.pause_btn.clicked.connect(lambda: self._command("PAUSE"))
-        self.resume_btn.clicked.connect(lambda: self._command("RESUME"))
-        buttons.addWidget(self.pause_btn)
+        self.resume_confirm = QLineEdit()
+        self.resume_confirm.setPlaceholderText("Type RESUME TRADING to resume")
+        self.resume_btn = QPushButton("Resume trading")
+        self.resume_btn.setEnabled(False)
+        self.resume_btn.clicked.connect(self._resume)
+        self.resume_confirm.textChanged.connect(lambda _: self._update_resume_button())
+        buttons.addWidget(QLabel("After an emergency stop:"))
+        buttons.addWidget(self.resume_confirm)
         buttons.addWidget(self.resume_btn)
         buttons.addStretch(1)
         tl.addLayout(buttons)
@@ -223,6 +239,7 @@ class MainWindow(QMainWindow):
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
         self._proposal = None
+        self._stopped = False
 
         setups = QWidget()
         sl = QVBoxLayout(setups)
@@ -285,6 +302,20 @@ class MainWindow(QMainWindow):
         ok, message = self.client.command(kind, setup_id, **payload)
         self.command_label.setText(message)
 
+    def _stop_all(self) -> None:
+        ok, message = self.client.stop_all_trading("STOP ALL TRADING button (desktop)")
+        self.stop_label.setText(message)
+        self.command_label.setText(message)
+
+    def _resume(self) -> None:
+        ok, message = self.client.resume_trading(self.resume_confirm.text())
+        self.command_label.setText(message)
+        if ok:
+            self.resume_confirm.clear()
+
+    def _update_resume_button(self) -> None:
+        self.resume_btn.setEnabled(self._stopped and self.resume_confirm.text().strip().upper() == "RESUME TRADING")
+
     def _approve(self) -> None:
         if self._proposal:
             self._command("APPROVE", self._proposal["setup_id"], **approve_payload(self._proposal))
@@ -298,10 +329,11 @@ class MainWindow(QMainWindow):
         state = ("ORDERS CAN BE SENT (demo account)" if t.get("can_send")
                  else "No orders can be sent: " + "; ".join(t.get("blockers") or ["unknown"]))
         self.trading_label.setText(f"Mode {t.get('mode')} | InpEnableAutoTrading "
-                                   f"{'ON' if t.get('enable_auto_trading') else 'OFF'} | Paused "
-                                   f"{'YES' if t.get('paused') else 'no'}\n{state}")
-        self.pause_btn.setEnabled(not t.get("paused"))
-        self.resume_btn.setEnabled(bool(t.get("paused")))
+                                   f"{'ON' if t.get('enable_auto_trading') else 'OFF'} | Emergency stop "
+                                   f"{'ON' if t.get('paused') else 'off'}\n{state}")
+        self._stopped = bool(t.get("paused"))
+        self.stop_label.setText(stop_text(snap) or "")
+        self._update_resume_button()
         pr = proposal(snap)
         self._proposal = pr if pr and not pr.get("rejected") else None
         if self._proposal:
