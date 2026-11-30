@@ -447,7 +447,7 @@ def test_cli_health_backup_and_stop(tmp_path, monkeypatch, capsys):
 
 def test_deploy_scripts_present_and_never_enable_trading():
     scripts = sorted(p.name for p in Path("deploy/windows").glob("*.ps1"))
-    assert scripts == ["common.ps1", "install.ps1", "register_tasks.ps1", "start.ps1", "status.ps1", "stop.ps1",
-                       "uninstall.ps1"]
+    assert scripts == ["common.ps1", "install.ps1", "register_tasks.ps1", "resume_trading.ps1", "start.ps1",
+                       "status.ps1", "stop.ps1", "stop_trading.ps1", "uninstall.ps1"]
     text = "".join(p.read_text(encoding="utf-8") for p in Path("deploy/windows").glob("*.ps1"))
     assert "FULL_AUTO" not in text and "enable_auto_trading" not in text

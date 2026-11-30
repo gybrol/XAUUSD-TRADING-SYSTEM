@@ -30,11 +30,11 @@ from ..database.repository import DuplicateOrderError, Repository
 from ..risk.exposure import manual_exposure_allows_direction, other_ea_exposure, our_open_exposure
 from .modes import TradingMode
 from .orders import OrderRequest, OrderResult, filling_by_symbol
+from .stop_control import STOP_REASON, is_stopped, resume_trading, stop_all_trading, stop_info
 
 log = logging.getLogger(__name__)
 
 RETRY_PAUSE_SECONDS = 30  # line 1969
-PAUSED_FLAG = "trading_paused"
 
 
 class TradingBroker(Protocol):
@@ -95,7 +95,8 @@ class Executor:
     # ------------------------------------------------------------------
     @property
     def paused(self) -> bool:
-        return self.repo.get_flag(PAUSED_FLAG, "0") == "1"
+        """True while the emergency STOP ALL TRADING latch is set (execution/stop_control.py)."""
+        return is_stopped(self.repo)
 
     def _event(self, event: str, message: str, detail: Any = None) -> None:
         if self.sink:
@@ -109,7 +110,7 @@ class Executor:
         if not self.p.enable_auto_trading:
             out.append("InpEnableAutoTrading is false in the strategy profile")
         if self.paused:
-            out.append("Trading is paused from a dashboard")
+            out.append(STOP_REASON)
         if account is None or not account.is_demo:
             out.append("Account is not DEMO: this build refuses live accounts")
         if not (terminal and terminal.trade_allowed and account and account.trade_expert and account.trade_allowed):
@@ -120,12 +121,13 @@ class Executor:
     def process_commands(self) -> None:
         for cmd in self.repo.pending_commands():
             kind, setup_id, payload = cmd["kind"], cmd["setup_id"], cmd["payload"]
-            if kind == "PAUSE":
-                self.repo.set_flag(PAUSED_FLAG, "1")
-                self._done(cmd, "DONE", "Trading paused: no new orders will be sent")
+            if kind == "PAUSE":  # STOP ALL TRADING (the API has normally set the latch already)
+                stop_all_trading(self.repo, "dashboard", (payload or {}).get("reason", ""))
+                self._drop_proposal("STOP ALL TRADING")
+                self._done(cmd, "DONE", "STOP ALL TRADING: no new orders will be sent until trading is resumed")
             elif kind == "RESUME":
-                self.repo.set_flag(PAUSED_FLAG, "0")
-                self._done(cmd, "DONE", "Trading resumed")
+                ok, message = resume_trading(self.repo, "dashboard", (payload or {}).get("confirm"))
+                self._done(cmd, "DONE" if ok else "REFUSED", message)
             elif kind == "REJECT":
                 if setup_id:
                     self.rejected_setups.add(setup_id)
@@ -223,7 +225,8 @@ class Executor:
         if not p.enable_auto_trading:  # line 1939
             return
         if self.paused:
-            self._blocked(strategy, setup_id, "Trading is paused from a dashboard")
+            self._drop_proposal("STOP ALL TRADING")
+            self._blocked(strategy, setup_id, STOP_REASON)
             return
         if account is None or not account.is_demo:
             self._blocked(strategy, setup_id, "Demo-account-only safeguard is enabled" if p.demo_account_only
@@ -327,6 +330,7 @@ class Executor:
             "demo_account_only": self.p.demo_account_only,
             "account_is_demo": bool(account and account.is_demo),
             "paused": self.paused,
+            "stop": stop_info(self.repo),
             "can_send": not blockers,
             "blockers": blockers,
             "approval_timeout_seconds": self.approval_timeout,

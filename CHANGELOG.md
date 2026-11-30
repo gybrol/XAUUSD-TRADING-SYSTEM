@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.12.0 - Phase 12: emergency STOP ALL TRADING
+
+Added
+* `execution/stop_control.py`: one stop latch in the database (`stop_all_trading`, `resume_trading`,
+  `is_stopped`, `stop_info`). It keeps the Phase 4 flag name, so a pause set by an earlier version still holds.
+  It records when, from where and why, and logs `EMERGENCY_STOP` / `TRADING_RESUMED` (alerts: CRITICAL /
+  WARNING, so Telegram sends them too).
+* Stop from anywhere, without the engine: the API sets the latch itself when a dashboard sends STOP, and
+  `xauusd-bot stop-trading [--reason]` writes it straight to the database. Windows: `stop_trading.ps1`.
+* Resume only on purpose: RESUME must carry `confirm: "RESUME TRADING"` (dashboards ask you to type it);
+  `xauusd-bot resume-trading --confirm`; `resume_trading.ps1` asks for the text. Anything else is refused.
+* Dashboards: a red STOP ALL TRADING button that is always visible (web sidebar; desktop, above the tabs),
+  works even with no snapshot, and a red banner while stopped.
+* 7 new unit tests (322 in total).
+
+Changed
+* PAUSE / "Pause new orders" is now STOP ALL TRADING. While it is on, an approval waiting in MANUAL_APPROVAL
+  is cancelled and a new approval is needed after resuming. The block reason is now
+  `EMERGENCY STOP is on: all new orders are blocked`. Health reports when and from where the stop was set.
+* A RESUME command without the confirmation is refused (it used to resume at once).
+
+Not changed
+* Open positions are not closed or modified: their stop loss and take profit stay at the broker.
+
+Checked here
+* Unit tests, plus a live run on synthetic data with a paper broker: stop from the command line while the
+  engine ran, an unconfirmed resume refused, a confirmed resume through the API, and the three alerts raised.
+  The desktop dashboard (offscreen) and the web dashboard (Streamlit AppTest) showed the button, the banner and
+  the typed resume. The PowerShell scripts are not run here (no Windows): check them in E5b on your VPS.
+
 ## 0.11.0 - D6 switch: an opposite M1 candidate no longer blocks trades (off by default)
 
 Added

@@ -104,10 +104,15 @@ it in MT5. A restart therefore never sends a duplicate order.
 deploy\windows\status.ps1     # tasks + health check (exit 0 OK, 1 warning, 2 critical)
 deploy\windows\stop.ps1       # before maintenance, updates or upgrades
 deploy\windows\start.ps1      # start again without logging off and on
+deploy\windows\stop_trading.ps1   # EMERGENCY: block every new order now (engine keeps running)
+deploy\windows\resume_trading.ps1 # lift the emergency stop (asks you to type RESUME TRADING)
 ```
 
+`stop.ps1` stops the bot's processes; `stop_trading.ps1` keeps them running (dashboards, alerts, logging) but
+blocks every new order until you resume. Neither closes open positions.
+
 `xauusd-bot health` checks: snapshot age (engine alive), MT5 connection, account type,
-trading mode, pause, daily guard, recent engine errors, last backup and free disk space.
+trading mode, emergency stop, daily guard, recent engine errors, last backup and free disk space.
 
 Logs: `logs\xauusd_bot.log` (rotated at 10 MB, 10 files kept).
 
