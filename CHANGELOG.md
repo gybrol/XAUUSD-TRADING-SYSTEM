@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.13.0 - Phase 13: demo validation report
+
+Added
+* `xauusd-bot demo-report [--since] [--output]`: `demo_report.md`, `demo_report.json` and `orders.csv` built
+  from the database. It covers account type and data source; orders by status and mode, rejection return
+  codes, unknown outcomes and re-entries; execution quality (slippage in points, positive = worse than
+  planned; send time in ms; spread at send); stability counts; why ready setups were not sent; the closed-trade
+  statistics and breakdown from the latest snapshot; and the manual checks only you can confirm.
+* It warns when the records come from SYNTHETIC/BACKTEST data or a non-DEMO account.
+* Evidence only: no pass marks, no readiness verdict. Live accounts stay refused by this build.
+* The executor stores `planned_entry`, `spread_points_at_send`, `point` and `send_ms` with each order
+  (`Repository.add_order_detail`, `Repository.all_orders`). The request sent to the broker is unchanged.
+* 6 new unit tests (328 in total).
+
+Checked here
+* Unit tests, and the command on the database of a live synthetic engine run (engine start and an emergency
+  stop counted; the SYNTHETIC warning shown). No real demo data exists here, so the slippage and send-time
+  figures have only been seen from the paper broker (0 points, under 1 ms).
+
 ## 0.12.0 - Phase 12: emergency STOP ALL TRADING
 
 Added

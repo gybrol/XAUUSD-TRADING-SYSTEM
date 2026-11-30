@@ -511,6 +511,27 @@ def cmd_resume_trading(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_demo_report(args: argparse.Namespace) -> int:
+    from .audit.demo_validation import demo_report, write_demo_report
+    from .database.repository import Repository
+
+    settings = AppSettings.from_env()
+    if not settings.db_path.exists():
+        print(f"No database at {settings.db_path}: the engine has not run here (check XLS_DB_PATH / xls.env).")
+        return 2
+    since = None
+    if args.since:
+        since = datetime.strptime(args.since, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    report = demo_report(Repository(settings.db_path), since)
+    path = write_demo_report(report, Path(args.output))
+    o = report["orders"]
+    print(f"Demo validation report: {path}")
+    print(f"  account {report['account']['type'] or '-'}, orders {o['sent']} {o['by_status'] or ''}, "
+          f"unknown outcome {len(o['unknown_outcome'])}")
+    print("  The report collects evidence only; it does not decide readiness for live trading.")
+    return 0
+
+
 def cmd_backup(_: argparse.Namespace) -> int:
     from .service.backup import backup_database
 
@@ -569,6 +590,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_health)
     sub.add_parser("backup", help="back up the database now").set_defaults(func=cmd_backup)
+    p = sub.add_parser("demo-report", help="evidence from the demo run: orders, slippage, errors, results")
+    p.add_argument("--since", help="YYYY-MM-DD (UTC); default: everything recorded")
+    p.add_argument("--output", default="reports/demo")
+    p.set_defaults(func=cmd_demo_report)
     p = sub.add_parser("stop-trading", help="EMERGENCY: block every new order now (works without engine or API)")
     p.add_argument("--reason", default="", help="kept with the stop and shown in the dashboards")
     p.set_defaults(func=cmd_stop_trading)
