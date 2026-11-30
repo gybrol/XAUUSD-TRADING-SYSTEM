@@ -29,6 +29,7 @@ Environment variables (all optional):
   XLS_APP_ORIGINS       comma list of web addresses allowed to call it, e.g. https://my-bot.netlify.app
                         (blank = any; safe because sign-in uses a token in a header, not a cookie)
   XLS_APP_SESSION_DAYS  how long a phone stays signed in, default 7
+  XLS_APP_STATIC_DIR    built app pages to serve at / (default webapp/dist when it has been built)
   XLS_TELEGRAM_BOT_TOKEN, XLS_TELEGRAM_CHAT_ID  optional: send alerts to Telegram (both needed)
   XLS_TELEGRAM_SEVERITIES  comma list, default CRITICAL,ACTION,WARNING,SUCCESS
 
@@ -69,6 +70,7 @@ class AppSettings(BaseModel):
     app_port: int = 8766
     app_origins: tuple[str, ...] = ()
     app_session_days: float = 7.0
+    app_static_dir: Path | None = None
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
     telegram_severities: tuple[str, ...] = ("CRITICAL", "ACTION", "WARNING", "SUCCESS")
@@ -104,6 +106,7 @@ class AppSettings(BaseModel):
             app_port=int(get("XLS_APP_PORT") or 8766),
             app_origins=tuple(x.strip().rstrip("/") for x in (get("XLS_APP_ORIGINS") or "").split(",") if x.strip()),
             app_session_days=float(get("XLS_APP_SESSION_DAYS") or 7),
+            app_static_dir=Path(d) if (d := get("XLS_APP_STATIC_DIR")) else None,
             telegram_bot_token=get("XLS_TELEGRAM_BOT_TOKEN"),
             telegram_chat_id=get("XLS_TELEGRAM_CHAT_ID"),
             telegram_severities=tuple(x.strip().upper() for x in (get("XLS_TELEGRAM_SEVERITIES") or

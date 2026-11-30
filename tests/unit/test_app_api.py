@@ -207,3 +207,14 @@ def test_app_demo_simulation_trades_in_auto_mode():
         app_demo.step(engine, provider, broker)
     orders = repo.recent_orders()
     assert [(o["side"], o["status"], o["mode"]) for o in orders] == [("SELL", "ACCEPTED", "FULL_AUTO")]
+
+
+def test_app_pages_served_at_root_and_api_still_needs_login(tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>Gold Bot</html>")
+    repo = Repository(":memory:")
+    c = TestClient(create_app_server(repo, AppAuth(PASSWORD, tmp_path / "s.key"), None, dist))
+    assert "Gold Bot" in c.get("/").text
+    assert c.get("/api/app/overview").status_code == 401
+    assert c.get("/api/health").status_code == 200

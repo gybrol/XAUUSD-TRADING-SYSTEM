@@ -92,10 +92,13 @@ def _start_app_api(settings: AppSettings, repo) -> threading.Thread | None:
         return None
     import uvicorn
 
-    from .api.app_api import AppAuth, create_app_server
+    from .api.app_api import WEBAPP_DIST, AppAuth, create_app_server
 
     auth = AppAuth(settings.app_password, settings.data_dir / "app_secret.key", settings.app_session_days)
-    app = create_app_server(repo, auth, list(settings.app_origins) or None)
+    static = settings.app_static_dir or WEBAPP_DIST
+    app = create_app_server(repo, auth, list(settings.app_origins) or None, static)
+    if (static / "index.html").is_file():
+        log.info("App pages served from %s (build them with: cd webapp; npm ci; npm run build)", static)
     config = uvicorn.Config(app, host="127.0.0.1", port=settings.app_port, log_level="warning",
                             proxy_headers=True, forwarded_allow_ips="127.0.0.1")
     server = uvicorn.Server(config)

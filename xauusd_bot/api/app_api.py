@@ -407,12 +407,24 @@ def add_app_routes(app: FastAPI, repo: Repository, auth: AppAuth, origins: list[
     app.include_router(router)
 
 
-def create_app_server(repo: Repository, auth: AppAuth, origins: list[str] | None = None) -> FastAPI:
-    """The app's server: the dashboards' read routes plus /api/app/*, all behind the login."""
+WEBAPP_DIST = Path(__file__).resolve().parents[2] / "webapp" / "dist"
+
+
+def create_app_server(repo: Repository, auth: AppAuth, origins: list[str] | None = None,
+                      static_dir: Path | None = None) -> FastAPI:
+    """The app's server: the dashboards' read routes plus /api/app/*, all behind the login.
+
+    With ``static_dir`` (the built ``webapp/dist``), it also serves the app's pages at ``/``, so one
+    tunnel address is both the app and its bot address, and Netlify is optional. The pages hold no
+    data or secrets; everything under /api still needs the login."""
     from .server import create_app
 
     app = create_app(repo, api_token=None)
     # The dashboards' command route stays local-only: the app uses /api/app/* instead.
     app.router.routes = [r for r in app.router.routes if getattr(r, "path", "") != "/api/commands"]
     add_app_routes(app, repo, auth, origins)
+    if static_dir is not None and (static_dir / "index.html").is_file():
+        from fastapi.staticfiles import StaticFiles
+
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="webapp")
     return app

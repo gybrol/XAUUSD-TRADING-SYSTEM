@@ -106,7 +106,15 @@ prints. Type the new address in the app after each restart.
 Check: open `https://<your address>/api/health` in a browser. It should show `"status":"ok"`. Every other address
 answers "Please sign in again" until you sign in through the app.
 
-## Step 4: put the app on Netlify (free)
+### Simplest: one ngrok address, no Netlify
+
+Build the app pages once on the PC (`cd webapp`, `npm ci`, `npm run build`). The app server then serves them
+itself at `/`, so your ngrok address is both the app and the bot address:
+open `https://<your-domain>.ngrok-free.app` on any phone or browser, sign in, and add it to your home screen.
+The address never changes. Skip step 4. (ngrok shows a one-time "You are about to visit" page on the free plan;
+tap **Visit Site**.) Rebuild after pulling app updates.
+
+## Step 4: put the app on Netlify (free, optional)
 
 1. Sign in at https://app.netlify.com with GitHub.
 2. **Add new site → Import an existing project → GitHub →** `gybrol/XAUUSD-TRADING-SYSTEM`.

@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { Connection, lastUrl, login } from "../api";
 
 export default function Login({ onConnected }: { onConnected: (c: Connection) => void }) {
@@ -6,6 +6,15 @@ export default function Login({ onConnected }: { onConnected: (c: Connection) =>
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Opened from the bot's own address (ngrok or the PC itself): that address is the bot address.
+  useEffect(() => {
+    if (url) return;
+    fetch("/api/health", { headers: { "ngrok-skip-browser-warning": "1" } })
+      .then((r) => r.json())
+      .then((h) => { if (h?.status === "ok") setUrl(window.location.origin); })
+      .catch(() => undefined);
+  }, [url]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
