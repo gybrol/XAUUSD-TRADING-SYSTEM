@@ -257,6 +257,27 @@ class Repository:
             )
             self._db.commit()
 
+    def add_order_detail(self, order_id: int, **detail: Any) -> None:
+        """Merge bookkeeping values (e.g. send time) into an order's stored request record."""
+        with self._lock:
+            row = self._db.execute("SELECT request FROM orders WHERE id=?", (order_id,)).fetchone()
+            if row is None:
+                return
+            req = json.loads(row["request"]) if row["request"] else {}
+            self._db.execute("UPDATE orders SET request=? WHERE id=?", (json.dumps(req | detail), order_id))
+            self._db.commit()
+
+    def all_orders(self) -> list[dict]:
+        """Every order row, oldest first, with its request record parsed."""
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM orders ORDER BY id").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["request"] = json.loads(d["request"]) if d["request"] else {}
+            out.append(d)
+        return out
+
     def live_order_for_setup(self, setup_id: str) -> dict | None:
         with self._lock:
             row = self._db.execute(

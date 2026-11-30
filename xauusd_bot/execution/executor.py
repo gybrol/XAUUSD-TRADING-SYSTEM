@@ -277,21 +277,27 @@ class Executor:
             order_id = self.repo.begin_order(setup_id, tf.value, "SELL" if sell else "BUY", rp.volume, rp.stop_loss,
                                              rp.take_profit, self.mode.value,
                                              request.to_dict() | {"planned_risk_money": rp.risk_money,
-                                                                  "planned_reward_risk": rp.reward_risk},
+                                                                  "planned_reward_risk": rp.reward_risk,
+                                                                  "planned_entry": rp.entry,
+                                                                  "spread_points_at_send": rp.spread_points,
+                                                                  "point": spec.point},
                                              server_now, attempt)
         except DuplicateOrderError:
             self._blocked(strategy, setup_id, "An order was already sent for this setup ID (idempotency guard)")
             return
+        t_send = time.monotonic()
         try:
             result = self.broker.send_market_order(request)
         except Exception as exc:  # outcome unknown: keep the SENDING row so the setup is never resent
             log.exception("order send raised")
+            self.repo.add_order_detail(order_id, send_ms=round((time.monotonic() - t_send) * 1000, 1))
             self.repo.finish_order(order_id, "SENDING", None, None, None, None,
                                    f"send raised {type(exc).__name__}: {exc}; outcome unknown, check the terminal")
             strategy.book.record_lifecycle(setup_id, "ORDER_OUTCOME_UNKNOWN", f"{type(exc).__name__}: {exc}")
             rp.valid, rp.reason = False, "ORDER OUTCOME UNKNOWN - CHECK TERMINAL"
             strategy.selection.ready = None
             return
+        self.repo.add_order_detail(order_id, send_ms=round((time.monotonic() - t_send) * 1000, 1))
         self.last_result = result.to_dict() | {"setup_id": setup_id}
         side = "SELL" if sell else "BUY"
         if result.accepted:

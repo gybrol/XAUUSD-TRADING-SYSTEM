@@ -160,6 +160,22 @@ Switches for defects D2, D3, D4, D5 and D6 (added in 0.11.0), **all off by defau
 parity reports list them. Source: `config/defect_fixes.py`. What each one changes, and how they interact:
 [`docs/DEFECT_SWITCHES.md`](docs/DEFECT_SWITCHES.md).
 
+### Phase 13 additions (demo validation report)
+
+`xauusd-bot demo-report [--since YYYY-MM-DD] [--output reports/demo]` writes `demo_report.md`,
+`demo_report.json` and `orders.csv` from the bot's own database: account type and data source, every order
+(status, broker return codes, unknown outcomes, re-entries), **execution quality** (slippage against the
+planned entry, send time in ms, spread at send), stability (engine starts and errors, MT5 disconnections,
+service restarts, emergency stops, daily-guard blocks, approvals), why ready setups were not sent, and the
+closed-trade statistics with the long/short, timeframe and liquidity-source breakdown. It warns when the
+records come from generated data or a non-DEMO account, and lists the checks only you can confirm (I1-I5,
+E1-E8, V1-V7, parity).
+
+It is evidence for the brief's "no live trading without successful demo validation". It sets **no pass marks**
+and does not declare anything ready; this build refuses live accounts whatever it shows. From 0.13.0 the
+executor stores the planned entry, spread, point size and send time with each order (bookkeeping only: the
+request sent to the broker is unchanged). Source: `audit/demo_validation.py`.
+
 ### Phase 12 additions (emergency STOP ALL TRADING)
 
 One stop latch, kept in the database, that blocks **every new order**:
