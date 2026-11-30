@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.15.0 - Phase 15: free online preview (no VPS)
+
+Added
+* `dashboard/preview.py`: `PreviewClient` has the same methods as `ApiClient`, served by an engine running inside
+  the web app on generated prices (`SyntheticProvider`, trading permission reported off, SIGNAL_ONLY, auto trading
+  off). Every command (approve, reject, stop, resume) is refused and nothing is queued.
+* `streamlit_app.py` (the Streamlit Community Cloud entry point) starts the web dashboard with `XLS_PREVIEW=1`.
+  In preview, the web dashboard hides STOP ALL TRADING and shows a red "ONLINE PREVIEW" banner.
+* `requirements.txt` for the preview only: no MetaTrader5, no PySide6. The Windows install still uses
+  `pyproject.toml`.
+* `docs/NO_VPS.md`: the clicks to deploy the preview for free, and how to run the real bot on your own Windows
+  PC with the Exness demo account.
+* 3 new unit tests (335 in total).
+
+Checked here
+* A fresh Python environment with only `requirements.txt`, running `streamlit run streamlit_app.py` as Streamlit
+  Cloud does. The first page took 2.8 s, memory was about 245 MB, there was no STOP button and the preview
+  banner was shown.
+* The actual Streamlit Cloud deploy is not done here, because it needs your Streamlit and GitHub sign-in.
+
 ## 0.14.0 - Phase 14: live demo run against a replay
 
 Added
