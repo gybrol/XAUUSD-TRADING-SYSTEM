@@ -160,6 +160,15 @@ Switches for defects D2, D3, D4, D5 and D6 (added in 0.11.0), **all off by defau
 parity reports list them. Source: `config/defect_fixes.py`. What each one changes, and how they interact:
 [`docs/DEFECT_SWITCHES.md`](docs/DEFECT_SWITCHES.md).
 
+### Phase 14 additions (live demo run against a replay)
+
+`xauusd-bot live-vs-replay --data <history> --from <date> --to <date>` compares the strategy log the live
+engine recorded during your demo run with a replay of the same period. Download the period's history from the
+same terminal afterwards with `xauusd-bot download`. Any difference points to data (bars corrected or arriving
+late) or downtime (the engine was not running or not connected), and the report shows the first one with where
+to look. It uses the same report as `parity`, labelled Live and Replay. How to run and read it is in
+[`docs/PARITY.md`](docs/PARITY.md). Source: `parity/live.py`.
+
 ### Phase 13 additions (demo validation report)
 
 `xauusd-bot demo-report [--since YYYY-MM-DD] [--output reports/demo]` writes `demo_report.md`,

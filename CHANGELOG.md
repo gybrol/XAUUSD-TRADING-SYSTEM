@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.14.0 - Phase 14: live demo run against a replay
+
+Added
+* `xauusd-bot live-vs-replay --data --from --to [--tolerance] [--include] [--parameters] [--output]`. It compares the
+  live engine's strategy log in the database (server time) with a replay of the same period on history
+  downloaded from the same terminal. Lifecycle and order lines are not compared by default, because they depend
+  on the live account and fills.
+* `parity/live.py`: `live_log`, `engine_starts`, `LIVE_IGNORED`, and the likely causes for a live run.
+* The parity report takes side labels. The live report says "Live" and "Replay" in the Markdown, the statuses
+  and the CSV columns. Lines missing from the live log point to downtime first.
+* `parity` and `live-vs-replay` share one history and settings setup (`_replay_setup`).
+* 4 new unit tests (332 in total). With the same bars the result is identical. With an hour removed from the
+  live log, the first difference is "Replay only" in that hour, with the downtime hint.
+
+Not checked
+* No real demo log exists here. The live side in the tests is the log a run writes, stored the way the live
+  engine stores it.
+* Database growth was measured first: 17 events in 90 s of a synthetic engine run. The database needs no
+  clean-up job.
+
 ## 0.13.0 - Phase 13: demo validation report
 
 Added
