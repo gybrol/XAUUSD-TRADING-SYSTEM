@@ -52,3 +52,4 @@ d2_m1_does_not_suppress_entry_timeframes = false  # D2: M1 no longer takes the e
 d3_fvg_checks_after_rejection = false             # D3: FVG expiry / close-through still checked after rejection
 d4_no_recreate_after_invalidation = false         # D4: no re-creation from the sweep that was just invalidated
 d5_strongest_sweep_source = false                 # D5: strongest swept level wins; unique sweep IDs
+d6_m1_does_not_block_entry_timeframes = false     # D6: an opposite M1 candidate no longer blocks M5/M15/M30

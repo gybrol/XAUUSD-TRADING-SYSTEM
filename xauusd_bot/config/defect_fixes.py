@@ -39,6 +39,12 @@ class DefectFixes(BaseModel):
                            "(PDH/PDL > Asian > H1 swing > M15 swing) instead of the last registered one; sweep "
                            "IDs get the level price appended when two levels share a name.")
 
+    d6_m1_does_not_block_entry_timeframes: bool = Field(
+        False, description="D6 (decision: 'Stop M1 blocking trades'): an active opposite-direction M1 candidate "
+                           "no longer counts as a symbol-wide direction conflict for M5/M15/M30, so it cannot "
+                           "zero their quality score or fail their risk preview. M1 itself is unchanged: it "
+                           "still never trades and is still blocked by an opposite M5/M15/M30 candidate.")
+
     def enabled(self) -> list[str]:
         return [name for name in DefectFixes.model_fields if getattr(self, name)]
 

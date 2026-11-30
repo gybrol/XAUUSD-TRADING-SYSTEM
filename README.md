@@ -155,7 +155,7 @@ Sources: `parity/ea_logs.py`, `parity/compare.py`, `parity/report.py`. Step-by-s
 
 ### Phase 9 additions (M36.1 defect switches)
 
-Switches for defects D2, D3, D4 and D5, **all off by default** (off = exact M36.1). Set them in a
+Switches for defects D2, D3, D4, D5 and D6 (added in 0.11.0), **all off by default** (off = exact M36.1). Set them in a
 `[defect_fixes]` section of your profile. The engine logs `DEFECT_FIXES_ON` when any is on, and backtest and
 parity reports list them. Source: `config/defect_fixes.py`. What each one changes, and how they interact:
 [`docs/DEFECT_SWITCHES.md`](docs/DEFECT_SWITCHES.md).
