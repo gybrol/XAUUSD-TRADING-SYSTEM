@@ -145,11 +145,14 @@ export function loadConnection(): Connection | null {
   return null;
 }
 
+/** Bot address baked in at build time (VITE_DEFAULT_BOT_URL), e.g. your fixed ngrok address. */
+const DEFAULT_BOT_URL = (import.meta.env.VITE_DEFAULT_BOT_URL as string | undefined) ?? "";
+
 export function lastUrl(): string {
   try {
-    return (JSON.parse(localStorage.getItem(KEY) || "null") as Connection | null)?.url ?? "";
+    return (JSON.parse(localStorage.getItem(KEY) || "null") as Connection | null)?.url || DEFAULT_BOT_URL;
   } catch {
-    return "";
+    return DEFAULT_BOT_URL;
   }
 }
 

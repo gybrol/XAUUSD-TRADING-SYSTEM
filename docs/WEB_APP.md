@@ -121,7 +121,9 @@ tap **Visit Site**.) Rebuild after pulling app updates.
 3. Branch: the branch of this pull request until it is merged, then `main`. Netlify reads `netlify.toml`
    (base `webapp`, build `npm ci && npm run build`, publish `dist`), so leave the build fields as they are.
 4. **Deploy.** You get `https://<random-name>.netlify.app`; rename it under Site configuration if you like.
-   No environment variables are needed on Netlify: the bot address and password are typed in the app.
+   Optional: set the environment variable `VITE_DEFAULT_BOT_URL` to your ngrok address so the sign-in page
+   fills it in. Pages served from Netlify never show ngrok's "You are about to visit" page, because the app
+   reaches the bot with fetch requests that carry the skip header.
 5. Put that address in `XLS_APP_ORIGINS` (step 2) and restart the bot.
 
 ## Step 5: sign in and install on your phone
