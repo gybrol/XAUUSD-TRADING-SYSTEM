@@ -160,6 +160,14 @@ Switches for defects D2, D3, D4, D5 and D6 (added in 0.11.0), **all off by defau
 parity reports list them. Source: `config/defect_fixes.py`. What each one changes, and how they interact:
 [`docs/DEFECT_SWITCHES.md`](docs/DEFECT_SWITCHES.md).
 
+### Phase 16 additions (phone and web app on Netlify)
+
+A real phone / web app in `webapp/` (not Streamlit), hosted free on Netlify and installable on a phone. Tap
+**Scan** for high-confidence setups only, see them on a chart with indicators and trade markers, and choose
+Signals only, Manual (tap Trade) or Auto. Netlify hosts only the pages: the bot stays on your Windows PC next to
+MT5 and the app reaches it through a password-protected app server and an HTTPS tunnel. Still demo-only.
+Try it without MT5: `xauusd-bot app-demo`. Step by step: [`docs/WEB_APP.md`](docs/WEB_APP.md).
+
 ### Phase 15 additions (no VPS yet: free online preview)
 
 * **Free online preview:** `streamlit_app.py` plus `requirements.txt` let Streamlit Community Cloud host the web

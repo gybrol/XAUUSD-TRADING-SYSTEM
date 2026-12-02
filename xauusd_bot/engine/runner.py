@@ -64,6 +64,7 @@ class Engine:
         allow_setup_reentry: bool = False,
         light: bool = False,
         fixes: DefectFixes = NONE,
+        app_controls: bool = False,
     ):
         """``light=True`` (backtests): same trading pipeline, but no snapshot, chart, performance
         or candle-validation work, which only feed the dashboards."""
@@ -88,7 +89,8 @@ class Engine:
         self.market: MarketView | None = None
         self.mode = mode
         self.executor = Executor(params, mode, repo, provider, provider.symbol, approval_timeout_seconds,
-                                 sink=self._execution_sink, allow_setup_reentry=allow_setup_reentry)
+                                 sink=self._execution_sink, allow_setup_reentry=allow_setup_reentry,
+                                 app_controls=app_controls)
         self.exposure_auditor = ExposureAuditor()
         self._account = None
         self._terminal = None
@@ -99,11 +101,12 @@ class Engine:
 
     # ------------------------------------------------------------------
     def start(self) -> None:
+        self.executor.refresh_app_controls()
         changed = changed_from_defaults(self.params)
         self.events.event(
             "SYSTEM", "ENGINE_START",
             f"XAUUSD bot {__version__} ({PHASE}) mirroring EA {REFERENCE_EA}; data source {self.provider.source_name}; "
-            f"symbol {self.provider.symbol}. Trading mode {self.mode.value}; InpEnableAutoTrading="
+            f"symbol {self.provider.symbol}. Trading mode {self.executor.mode.value}; InpEnableAutoTrading="
             f"{self.params.enable_auto_trading}; demo accounts only.",
         )
         if changed:

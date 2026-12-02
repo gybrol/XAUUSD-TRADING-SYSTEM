@@ -24,6 +24,12 @@ Environment variables (all optional):
   XLS_BACKUP_KEEP_DAYS  backups older than this are deleted (the newest is always kept), default 14
   XLS_BACKUP_EVERY_HOURS  service backup interval, default 24
   XLS_WATCHDOG_SECONDS  the service restarts an engine whose snapshot is older than this, default 120
+  XLS_APP_PASSWORD      turns on the phone / web app server (12+ characters). Blank = no app server.
+  XLS_APP_PORT          app server port on 127.0.0.1, default 8766 (point the tunnel here)
+  XLS_APP_ORIGINS       comma list of web addresses allowed to call it, e.g. https://my-bot.netlify.app
+                        (blank = any; safe because sign-in uses a token in a header, not a cookie)
+  XLS_APP_SESSION_DAYS  how long a phone stays signed in, default 7
+  XLS_APP_STATIC_DIR    built app pages to serve at / (default webapp/dist when it has been built)
   XLS_TELEGRAM_BOT_TOKEN, XLS_TELEGRAM_CHAT_ID  optional: send alerts to Telegram (both needed)
   XLS_TELEGRAM_SEVERITIES  comma list, default CRITICAL,ACTION,WARNING,SUCCESS
 
@@ -60,6 +66,11 @@ class AppSettings(BaseModel):
     backup_keep_days: int = 14
     backup_every_hours: float = 24.0
     watchdog_seconds: int = 120
+    app_password: str | None = None
+    app_port: int = 8766
+    app_origins: tuple[str, ...] = ()
+    app_session_days: float = 7.0
+    app_static_dir: Path | None = None
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
     telegram_severities: tuple[str, ...] = ("CRITICAL", "ACTION", "WARNING", "SUCCESS")
@@ -91,6 +102,11 @@ class AppSettings(BaseModel):
             backup_keep_days=int(get("XLS_BACKUP_KEEP_DAYS") or 14),
             backup_every_hours=float(get("XLS_BACKUP_EVERY_HOURS") or 24),
             watchdog_seconds=int(get("XLS_WATCHDOG_SECONDS") or 120),
+            app_password=get("XLS_APP_PASSWORD"),
+            app_port=int(get("XLS_APP_PORT") or 8766),
+            app_origins=tuple(x.strip().rstrip("/") for x in (get("XLS_APP_ORIGINS") or "").split(",") if x.strip()),
+            app_session_days=float(get("XLS_APP_SESSION_DAYS") or 7),
+            app_static_dir=Path(d) if (d := get("XLS_APP_STATIC_DIR")) else None,
             telegram_bot_token=get("XLS_TELEGRAM_BOT_TOKEN"),
             telegram_chat_id=get("XLS_TELEGRAM_CHAT_ID"),
             telegram_severities=tuple(x.strip().upper() for x in (get("XLS_TELEGRAM_SEVERITIES") or
@@ -106,5 +122,6 @@ class AppSettings(BaseModel):
         d = self.model_dump(mode="json")
         d["mt5_password"] = "***" if self.mt5_password else None
         d["api_token"] = "***" if self.api_token else None
+        d["app_password"] = "***" if self.app_password else None
         d["telegram_bot_token"] = "***" if self.telegram_bot_token else None
         return d
