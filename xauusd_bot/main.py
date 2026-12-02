@@ -12,6 +12,10 @@
   xauusd-bot health [--json]                   is the bot running and connected? exit 0 OK, 1 warning, 2 critical
   xauusd-bot backup                            back up the database now
   xauusd-bot parity --ea-journal F --from --to compare M36.1's Strategy Tester log with the Python replay
+  xauusd-bot app-demo [--seconds-per-bar S]    try the phone / web app on a simulation (no MT5, no broker)
+
+The phone / web app (webapp/, on Netlify) talks to the app server that `engine` and `service` start
+on 127.0.0.1:8766 when XLS_APP_PASSWORD is set. See docs/WEB_APP.md.
 
 Settings come from environment variables and, for anything not set there, from xls.env
 in the working folder (or the file named by XLS_ENV_FILE).
@@ -81,6 +85,57 @@ def _start_api(settings: AppSettings, repo) -> threading.Thread:
     return t
 
 
+def _start_app_api(settings: AppSettings, repo) -> threading.Thread | None:
+    """The phone / web app server (api/app_api.py), only when XLS_APP_PASSWORD is set. Always 127.0.0.1:
+    the tunnel (ngrok or Cloudflare) runs on this PC and forwards to it."""
+    if not settings.app_password:
+        return None
+    import uvicorn
+
+    from .api.app_api import WEBAPP_DIST, AppAuth, create_app_server
+
+    auth = AppAuth(settings.app_password, settings.data_dir / "app_secret.key", settings.app_session_days)
+    static = settings.app_static_dir or WEBAPP_DIST
+    app = create_app_server(repo, auth, list(settings.app_origins) or None, static)
+    if (static / "index.html").is_file():
+        log.info("App pages served from %s (build them with: cd webapp; npm ci; npm run build)", static)
+    config = uvicorn.Config(app, host="127.0.0.1", port=settings.app_port, log_level="warning",
+                            proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+    server = uvicorn.Server(config)
+    t = threading.Thread(target=server.run, name="app-api", daemon=True)
+    t.start()
+    log.info("App server on http://127.0.0.1:%s (point your tunnel here)", settings.app_port)
+    return t
+
+
+def cmd_app_demo(args: argparse.Namespace) -> int:
+    from . import app_demo
+    from .database.repository import Repository
+
+    settings = AppSettings.from_env()
+    if not settings.app_password:
+        log.error("Set XLS_APP_PASSWORD (12+ characters) first: the app signs in with it")
+        return 2
+    db = settings.data_dir / "app_demo.sqlite3"  # never the real bot's database
+    db.parent.mkdir(parents=True, exist_ok=True)
+    for suffix in ("", "-wal", "-shm"):
+        Path(str(db) + suffix).unlink(missing_ok=True)
+    repo = Repository(db)
+    demo = settings.model_copy(update={"db_path": db})
+    try:
+        _start_app_api(demo, repo)
+    except ValueError as exc:
+        log.error("%s", exc)
+        return 2
+    log.info("SIMULATION for the app: generated prices, simulated broker, nothing is sent anywhere. Ctrl+C to stop.")
+    stop = threading.Event()
+    try:
+        app_demo.run(repo, args.seconds_per_bar, stop)
+    except KeyboardInterrupt:
+        stop.set()
+    return 0
+
+
 def cmd_engine(args: argparse.Namespace) -> int:
     from .database.repository import Repository
     from .engine.runner import Engine
@@ -102,13 +157,19 @@ def cmd_engine(args: argparse.Namespace) -> int:
     log.info("Settings: %s", settings.redacted())
     if not args.no_api:
         _start_api(settings, repo)
+        try:
+            _start_app_api(settings, repo)
+        except ValueError as exc:
+            log.error("%s", exc)
+            lock.release()
+            return 2
     fixes = load_defect_fixes(settings.parameters_file)
     if fixes.enabled():
         log.warning("M36.1 defect fixes ON: %s", ", ".join(fixes.enabled()))
     engine = Engine(params, _provider(settings, params, args.synthetic, args.paper), repo,
                     str(settings.parameters_file or PARITY_PROFILE), data_dir=settings.db_path.parent,
                     mode=mode, approval_timeout_seconds=settings.approval_timeout_seconds,
-                    allow_setup_reentry=settings.allow_setup_reentry, fixes=fixes)
+                    allow_setup_reentry=settings.allow_setup_reentry, fixes=fixes, app_controls=True)
     stop = threading.Event()
     threading.Thread(target=_watch_stop_file, args=(settings.data_dir / ENGINE_STOP, stop), name="stop-file",
                      daemon=True).start()
@@ -665,6 +726,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--parameters", help="the same inputs as the tester run (default: M36.1 parity)")
     p.add_argument("--output", default="reports/parity")
     p.set_defaults(func=cmd_parity)
+    p = sub.add_parser("app-demo", help="try the phone / web app on a simulation (no MT5, nothing is sent)")
+    p.add_argument("--seconds-per-bar", type=float, default=0.5,
+                   help="real seconds per simulated M1 bar (default 0.5: two minutes of market per second)")
+    p.set_defaults(func=cmd_app_demo)
     p = sub.add_parser("live-vs-replay", help="compare the live (demo) engine's log with a replay of the same period")
     p.add_argument("--data", default="data/history", help="history downloaded after the period, `xauusd-bot download`")
     p.add_argument("--from", dest="date_from", required=True, help="start date (server time), YYYY-MM-DD")

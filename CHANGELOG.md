@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.16.0 - Phase 16: phone and web app (Netlify)
+
+Added
+* `webapp/`: a phone and web app (React, TypeScript, TradingView Lightweight Charts) for Netlify, installable on a
+  phone's home screen (PWA). Tabs: Home (account, mode, STOP ALL TRADING, positions), Scan (high-confidence setups
+  with entry / SL / TP / lots / RR and the score breakdown; Trade and Skip in Manual mode), Chart (M1-H4 with the
+  bot's liquidity levels, FVG, sweeps, trade lines and trade markers, plus EMA 20/50/200, Bollinger, RSI, MACD),
+  Trades (results, closed trades, orders, activity), Settings (confidence level, sign out).
+* `api/app_api.py`: the app server on 127.0.0.1:`XLS_APP_PORT` (8766), started by `engine` and `service` when
+  `XLS_APP_PASSWORD` is set. Password sign-in exchanged for a signed 7-day token, login lockout, CORS limited to
+  `XLS_APP_ORIGINS`. Routes: login, overview, scan, chart, events, mode, confidence, trade, skip, stop, resume.
+  The dashboards' `/api/commands` route is not exposed there; the local API on 8765 is unchanged.
+* `execution/app_control.py`: trading mode and confidence level kept in the database, so the app can change them
+  while the engine runs. Auto needs `START AUTO TRADING`. The confidence level only raises M36.1's 70 (default
+  80) and applies to Manual and Auto. Engines started without app controls (tests, backtests) are unchanged.
+* `xauusd-bot app-demo`: try the app on a simulation (generated prices with a textbook setup every other day,
+  simulated broker, separate database). In Manual mode it pauses up to 90 s for your tap.
+* `netlify.toml`, `docs/WEB_APP.md` (Netlify, ngrok / Cloudflare tunnel, phone install, troubleshooting).
+* 16 Python tests and 6 indicator tests (vitest).
+
+Unchanged
+* Demo-only: live accounts are still refused. Orders still need `enable_auto_trading = true` in the profile on
+  the PC. No code can close or modify positions. Order code stays in `mt5_connector/order_execution.py`.
+
+## 0.15.0 - Phase 15: free online preview (no VPS)
+
+Added
+* `dashboard/preview.py`: `PreviewClient` has the same methods as `ApiClient`, served by an engine running inside
+  the web app on generated prices (`SyntheticProvider`, trading permission reported off, SIGNAL_ONLY, auto trading
+  off). Every command (approve, reject, stop, resume) is refused and nothing is queued.
+* `streamlit_app.py` (the Streamlit Community Cloud entry point) starts the web dashboard with `XLS_PREVIEW=1`.
+  In preview, the web dashboard hides STOP ALL TRADING and shows a red "ONLINE PREVIEW" banner.
+* `requirements.txt` for the preview only: no MetaTrader5, no PySide6. The Windows install still uses
+  `pyproject.toml`.
+* `docs/NO_VPS.md`: the clicks to deploy the preview for free, and how to run the real bot on your own Windows
+  PC with the Exness demo account.
+* 3 new unit tests (335 in total).
+
+Checked here
+* A fresh Python environment with only `requirements.txt`, running `streamlit run streamlit_app.py` as Streamlit
+  Cloud does. The first page took 2.8 s, memory was about 245 MB, there was no STOP button and the preview
+  banner was shown.
+* The actual Streamlit Cloud deploy is not done here, because it needs your Streamlit and GitHub sign-in.
+
 ## 0.14.0 - Phase 14: live demo run against a replay
 
 Added

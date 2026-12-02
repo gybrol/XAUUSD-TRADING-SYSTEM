@@ -8,6 +8,8 @@ on every view and in the sidebar.
 
 from __future__ import annotations
 
+import os
+
 import pandas as pd
 import streamlit as st
 
@@ -48,7 +50,17 @@ from xauusd_bot.dashboard.chart_data import CHART_TIMEFRAMES, overlays
 from xauusd_bot.dashboard.web_charts import equity_chart, price_chart
 
 st.set_page_config(page_title="XAUUSD bot", layout="wide")
-client = ApiClient()
+PREVIEW = os.environ.get("XLS_PREVIEW") == "1"
+
+
+@st.cache_resource
+def _preview_client():
+    from xauusd_bot.dashboard.preview import PreviewClient
+
+    return PreviewClient()
+
+
+client = _preview_client() if PREVIEW else ApiClient()
 
 VIEWS = ["Overview", "Chart", "Setups", "Performance", "Market data", "Events"]
 SEVERITY_ICON = {"CRITICAL": "🛑", "WARNING": "⚠️", "ACTION": "👉", "SUCCESS": "✅", "INFO": "ℹ️"}
@@ -296,6 +308,8 @@ def render() -> None:
     if snap is None:
         st.error(err)
         return
+    if PREVIEW:
+        st.error(PREVIEW_BANNER)
     show_alerts()
     age = snapshot_age_seconds(snap)
     if snap.get("data_source") == "SYNTHETIC":
@@ -337,9 +351,15 @@ def render() -> None:
      "Market data": view_market_data, "Events": view_events}[view](snap, digits)
 
 
+PREVIEW_BANNER = ("ONLINE PREVIEW: generated prices, no MT5 connection, no account, no trading. This shows what "
+                  "the dashboard looks like and how the M36.1 strategy reads a market. The real bot runs on Windows "
+                  "with MT5 and an Exness demo account.")
+
 with st.sidebar:
+    if PREVIEW:
+        st.warning("Online preview: read-only, generated prices, cannot trade.")
     # Outside render(): it works even when there is no snapshot (engine restarting or stopped).
-    if st.button("STOP ALL TRADING", type="primary", width="stretch",
+    if not PREVIEW and st.button("STOP ALL TRADING", type="primary", width="stretch",
                  help="Blocks every new order at once and cancels any pending approval. Survives restarts. "
                       "Open positions keep their SL/TP. Resume needs a typed confirmation."):
         ok, message = client.stop_all_trading("STOP ALL TRADING button (web)")

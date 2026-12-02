@@ -1,0 +1,8 @@
+# For the free online PREVIEW only (Streamlit Community Cloud runs streamlit_app.py).
+# The real bot is installed on Windows with deploy\windows\install.ps1, which uses pyproject.toml.
+streamlit>=1.46
+pandas>=2.1
+pydantic>=2.6,<3
+fastapi>=0.110
+uvicorn>=0.29
+requests>=2.31

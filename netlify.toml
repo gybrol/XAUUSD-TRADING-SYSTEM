@@ -1,0 +1,13 @@
+# Netlify builds only the phone / web app in webapp/. The bot itself runs on your Windows PC.
+[build]
+  base = "webapp"
+  command = "npm ci && npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

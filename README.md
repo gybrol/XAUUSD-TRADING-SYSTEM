@@ -160,6 +160,23 @@ Switches for defects D2, D3, D4, D5 and D6 (added in 0.11.0), **all off by defau
 parity reports list them. Source: `config/defect_fixes.py`. What each one changes, and how they interact:
 [`docs/DEFECT_SWITCHES.md`](docs/DEFECT_SWITCHES.md).
 
+### Phase 16 additions (phone and web app on Netlify)
+
+A real phone / web app in `webapp/` (not Streamlit), hosted free on Netlify and installable on a phone. Tap
+**Scan** for high-confidence setups only, see them on a chart with indicators and trade markers, and choose
+Signals only, Manual (tap Trade) or Auto. Netlify hosts only the pages: the bot stays on your Windows PC next to
+MT5 and the app reaches it through a password-protected app server and an HTTPS tunnel. Still demo-only.
+Try it without MT5: `xauusd-bot app-demo`. Step by step: [`docs/WEB_APP.md`](docs/WEB_APP.md).
+
+### Phase 15 additions (no VPS yet: free online preview)
+
+* **Free online preview:** `streamlit_app.py` plus `requirements.txt` let Streamlit Community Cloud host the web
+  dashboard for free. It runs the engine inside the page on generated prices, with no MT5, no account and no
+  trading. Every trading command is refused, the STOP button is hidden, and a red banner says it is a preview.
+  Locally: `XLS_PREVIEW=1 streamlit run streamlit_app.py`. Source: `dashboard/preview.py`.
+* **The real bot on your own Windows PC** (demo account), no VPS needed: step by step in
+  [`docs/NO_VPS.md`](docs/NO_VPS.md), together with the deploy clicks for the preview.
+
 ### Phase 14 additions (live demo run against a replay)
 
 `xauusd-bot live-vs-replay --data <history> --from <date> --to <date>` compares the strategy log the live
